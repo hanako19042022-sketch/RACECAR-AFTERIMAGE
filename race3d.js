@@ -1,4 +1,4 @@
-// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + ОРБИТАЛЬНЫЙ РИГ ГАРАЖА + БРЁВНА ТОЛЬКО В ПРЕПЯТСТВИЯХ ---
+// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + ОРБИТАЛЬНЫЙ РИГ ГАРАЖА + БЕЗ БРЁВЕН ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
 const ASSET_BASE = '';
@@ -12,7 +12,7 @@ const BASE_OVERRIDES = {
   },
   obstacles_layer: {
     x: 0, y: 0, z: 0, ry: 0, s: 1,
-    itemScale: 1.9, itemRotY: 0, itemOffsetY: -0.15, offsetX: 0, spacingZ: 55
+    itemScale: 1.7, itemRotY: 0, itemOffsetY: -0.2, offsetX: 0, spacingZ: 55
   },
   lamps_group: {
     x: 0, y: 0, z: 0, ry: 0, s: 1,
@@ -31,6 +31,20 @@ const BASE_OVERRIDES = {
     itemScale: 2, itemRotY: 0, itemOffsetY: -1.1, offsetX: 10.2, spacingZ: 18
   }
 };
+
+function cloneOverrides(src) {
+  return JSON.parse(JSON.stringify(src));
+}
+
+function loadSavedOverrides() {
+  try {
+    const raw = localStorage.getItem('racecar_3d_overrides_final');
+    const parsed = raw ? JSON.parse(raw) : {};
+    return { ...cloneOverrides(BASE_OVERRIDES), ...parsed };
+  } catch (_) {
+    return cloneOverrides(BASE_OVERRIDES);
+  }
+}
 
 function assetUrl(name) {
   return `${ASSET_BASE}${encodeURIComponent(name)}`;
@@ -96,18 +110,25 @@ const Preloader = {
     this.done = 0;
     const ov = document.getElementById('loading-overlay');
     const btn = document.getElementById('btn-force-start');
-    ov.style.display = 'flex';
-    btn.style.display = 'none';
+    if (ov) ov.style.display = 'flex';
+    if (btn) btn.style.display = 'none';
     this.updateUI();
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => { btn.style.display = 'inline-block'; }, 5500);
-    btn.onclick = () => { clearTimeout(this.timer); ov.style.display = 'none'; onReady(); };
+    this.timer = setTimeout(() => { if (btn) btn.style.display = 'inline-block'; }, 5500);
+    if (btn) {
+      btn.onclick = () => {
+        clearTimeout(this.timer);
+        if (ov) ov.style.display = 'none';
+        onReady();
+      };
+    }
     this._onReady = onReady;
     this._finished = false;
   },
   step(label) {
     this.done++;
-    if (label) document.getElementById('loading-status').textContent = label;
+    const status = document.getElementById('loading-status');
+    if (label && status) status.textContent = label;
     this.updateUI();
     if (this.done >= this.total) this.finish();
   },
@@ -115,14 +136,17 @@ const Preloader = {
     if (this._finished) return;
     this._finished = true;
     clearTimeout(this.timer);
-    document.getElementById('loading-bar').style.width = '100%';
+    const bar = document.getElementById('loading-bar');
+    const ov = document.getElementById('loading-overlay');
+    if (bar) bar.style.width = '100%';
     setTimeout(() => {
-      document.getElementById('loading-overlay').style.display = 'none';
+      if (ov) ov.style.display = 'none';
       if (this._onReady) this._onReady();
     }, 180);
   },
   updateUI() {
-    document.getElementById('loading-bar').style.width = Math.min(98, Math.round((this.done / this.total) * 100)) + '%';
+    const bar = document.getElementById('loading-bar');
+    if (bar) bar.style.width = Math.min(98, Math.round((this.done / this.total) * 100)) + '%';
   }
 };
 
@@ -130,21 +154,21 @@ const SceneEditor = {
   open: false,
   targets: {},
   layerConfigs: {},
-  customOverrides: {
-    ...BASE_OVERRIDES,
-    ...JSON.parse(localStorage.getItem('racecar_3d_overrides_final') || '{}')
-  },
+  customOverrides: loadSavedOverrides(),
 
   setButtonVisible(v) {
-    document.getElementById('btn-toggle-editor').style.display = v ? 'block' : 'none';
+    const btn = document.getElementById('btn-toggle-editor');
+    const panel = document.getElementById('scene-editor-panel');
+    if (btn) btn.style.display = v ? 'block' : 'none';
     if (!v) {
       this.open = false;
-      document.getElementById('scene-editor-panel').style.display = 'none';
+      if (panel) panel.style.display = 'none';
     }
   },
   toggle() {
     this.open = !this.open;
-    document.getElementById('scene-editor-panel').style.display = this.open ? 'block' : 'none';
+    const panel = document.getElementById('scene-editor-panel');
+    if (panel) panel.style.display = this.open ? 'block' : 'none';
     if (this.open) {
       if (ThreeEngine.mode === 'race' && Race.playing) Race.togglePause(true);
       this.refreshTargets();
@@ -177,12 +201,16 @@ const SceneEditor = {
         Object.assign(Garage.rig, ov.rig);
         Garage.updateCameraRig(true);
       }
+      if (key === 'camaro' && ThreeEngine.mode === 'garage') {
+        Garage.syncDirtToCar();
+      }
     }
     if (this.open) this.refreshTargets();
   },
   clear() { this.targets = {}; this.layerConfigs = {}; },
   refreshTargets() {
     const sel = document.getElementById('ed-target');
+    if (!sel) return;
     const prev = sel.value;
     sel.innerHTML = '';
     Object.keys(this.targets).forEach(k => {
@@ -194,7 +222,8 @@ const SceneEditor = {
     this.syncFromTarget();
   },
   current() {
-    const k = document.getElementById('ed-target').value;
+    const sel = document.getElementById('ed-target');
+    const k = sel ? sel.value : '';
     return { key: k, obj: this.targets[k], cfg: this.layerConfigs[k] };
   },
   addSliderRow(parent, key, obj, isCam, cfg, d, onChangeExtra = null) {
@@ -233,6 +262,7 @@ const SceneEditor = {
     const wrap = document.getElementById('ed-sliders');
     const itemWrap = document.getElementById('ed-item-controls');
     const rigWrap = document.getElementById('ed-rig-controls');
+    if (!wrap || !itemWrap || !rigWrap) return;
     wrap.innerHTML = '';
     itemWrap.innerHTML = '';
     rigWrap.innerHTML = '';
@@ -252,7 +282,9 @@ const SceneEditor = {
       { label: isCam ? 'FOV' : 'Слой Scale', min: isCam ? 25 : 0.05, max: isCam ? 130 : 20, step: isCam ? 1 : 0.1, get: getScale, set: setScale },
       { label: 'Слой Rot Y', min: -6.28, max: 6.28, step: 0.05, get: () => obj.rotation.y, set: v => obj.rotation.y = v }
     ];
-    defs.forEach(d => this.addSliderRow(wrap, key, obj, isCam, cfg, d));
+    defs.forEach(d => this.addSliderRow(wrap, key, obj, isCam, cfg, d, () => {
+      if (key === 'camaro' && ThreeEngine.mode === 'garage') Garage.syncDirtToCar();
+    }));
 
     if (cfg) {
       const title = document.createElement('div');
@@ -305,13 +337,16 @@ const SceneEditor = {
         rig: { ...Garage.rig }
       } : {})
     };
-    localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides));
+    try {
+      localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides));
+    } catch (_) {}
   },
   rotate90() {
     const { key, obj, cfg } = this.current();
     if (!obj || obj.isCamera) return;
     if (cfg) { cfg.itemRotY += Math.PI * 0.5; Race.applyLayerConfig(key); }
     else obj.rotation.y += Math.PI * 0.5;
+    if (key === 'camaro' && ThreeEngine.mode === 'garage') Garage.syncDirtToCar();
     this.saveOverride(key, obj, false, cfg);
     this.syncFromTarget();
   },
@@ -320,6 +355,7 @@ const SceneEditor = {
     if (!obj || obj.isCamera) return;
     if (cfg) { cfg.itemScale *= k; Race.applyLayerConfig(key); }
     else obj.scale.multiplyScalar(k);
+    if (key === 'camaro' && ThreeEngine.mode === 'garage') Garage.syncDirtToCar();
     this.saveOverride(key, obj, false, cfg);
     this.syncFromTarget();
   },
@@ -327,26 +363,26 @@ const SceneEditor = {
     const { key, obj, cfg } = this.current();
     if (!obj || obj.isCamera) return;
     obj.position.set(0, 0, 0);
+    if (key === 'camaro' && ThreeEngine.mode === 'garage') Garage.syncDirtToCar();
     this.saveOverride(key, obj, false, cfg);
     this.syncFromTarget();
   },
   resetCurrent() {
     const { key } = this.current();
-    if (BASE_OVERRIDES[key]) this.customOverrides[key] = structuredClone(BASE_OVERRIDES[key]);
+    if (BASE_OVERRIDES[key]) this.customOverrides[key] = cloneOverrides(BASE_OVERRIDES[key]);
     else delete this.customOverrides[key];
-    localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides));
+    try { localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides)); } catch (_) {}
     alert('Возвращено к базе: ' + key + '. Переоткрой сцену.');
   },
   resetAll() {
-    this.customOverrides = structuredClone(BASE_OVERRIDES);
-    localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides));
+    this.customOverrides = cloneOverrides(BASE_OVERRIDES);
+    try { localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides)); } catch (_) {}
     alert('Все слои возвращены к базе. Переоткрой сцену.');
   },
   copyJSON() {
     const txt = JSON.stringify(this.customOverrides, null, 2);
     const out = document.getElementById('ed-json-out');
-    out.style.display = 'block';
-    out.value = txt;
+    if (out) { out.style.display = 'block'; out.value = txt; }
     navigator.clipboard?.writeText(txt).catch(() => {});
   }
 };
@@ -358,6 +394,7 @@ const ThreeEngine = {
 
   init() {
     const canvas = document.getElementById('three-canvas');
+    if (!canvas) return;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -366,7 +403,7 @@ const ThreeEngine = {
     this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.1, 450);
 
     this.fxCanvas = document.getElementById('fx-canvas');
-    this.fxCtx = this.fxCanvas.getContext('2d');
+    this.fxCtx = this.fxCanvas ? this.fxCanvas.getContext('2d') : null;
     this.resize();
     window.addEventListener('resize', () => this.resize());
 
@@ -412,6 +449,7 @@ const ThreeEngine = {
   },
 
   drawFX() {
+    if (!this.fxCtx || !this.fxCanvas) return;
     const ctx = this.fxCtx, w = this.fxCanvas.width, h = this.fxCanvas.height;
     ctx.clearRect(0, 0, w, h);
     if (this.mode !== 'race' || !Race.playing || Race.paused) return;
@@ -525,26 +563,36 @@ const Race = {
     ThreeEngine.scene.add(this.player);
     SceneEditor.register('player_aston', this.player);
 
-    document.getElementById('race-mode-label').textContent = type === 'puzzles' ? 'Сбор фрагментов пазла' : 'Погоня: забери фрагмент';
-    document.getElementById('race-puzzles').textContent = '0';
-    document.getElementById('race-target').textContent = String(this.target);
-    document.getElementById('race-hp').textContent = '3';
-    document.getElementById('race-time').textContent = String(this.timeLeft);
-    document.getElementById('chase-bar-wrap').style.display = type === 'chase' ? 'block' : 'none';
+    const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
+    setTxt('race-mode-label', type === 'puzzles' ? 'Сбор фрагментов пазла' : 'Погоня: забери фрагмент');
+    setTxt('race-puzzles', '0');
+    setTxt('race-target', this.target);
+    setTxt('race-hp', '3');
+    setTxt('race-time', this.timeLeft);
+    const chaseWrap = document.getElementById('chase-bar-wrap');
+    if (chaseWrap) chaseWrap.style.display = type === 'chase' ? 'block' : 'none';
 
-    App.goTo('race-hud');
+    App?.goTo?.('race-hud');
     SceneEditor.setButtonVisible(true);
     const pauseBtn = document.getElementById('btn-pause-race');
     if (pauseBtn) { pauseBtn.style.display = 'inline-block'; pauseBtn.textContent = '⏸ Пауза'; }
 
-    const totalSteps = 2 + (type === 'chase' ? 1 : 0) + 4;
+    const obsFiles = isForest
+      ? [{ file: 'concrete_road_barrier.glb', size: 3.0 }]
+      : [
+          { file: 'obstacle_city.glb', size: 3.0 },
+          { file: 'road_blocker_city.glb', size: 3.0 },
+          { file: 'concrete_road_barrier.glb', size: 3.0 }
+        ];
+
+    const totalSteps = 2 + (type === 'chase' ? 1 : 0) + obsFiles.length + 1;
     Preloader.begin(totalSteps, () => {
       this.playing = true;
       this.showRadio(type === 'puzzles' ? 'Собирай пазлы. Трек готов!' : 'Жми «Удар Крюгера» (ПРОБЕЛ)!', type === 'chase');
       this.timerInt = setInterval(() => {
         if (!this.playing || this.paused) return;
         this.timeLeft--;
-        document.getElementById('race-time').textContent = String(this.timeLeft);
+        setTxt('race-time', this.timeLeft);
         if (this.timeLeft <= 0) this.finish(this.type === 'puzzles' ? this.puzzles >= this.target : this.chaseDist >= 100);
       }, 1000);
     });
@@ -586,16 +634,12 @@ const Race = {
     const obsGroup = new THREE.Group();
     ThreeEngine.scene.add(obsGroup);
     this.layers.obstacles_layer = obsGroup;
-    const obsCfg = { itemScale: 1.9, itemRotY: 0, itemOffsetY: -0.15, offsetX: 0, spacingZ: 55, faceRoad: false };
+    const obsCfg = { itemScale: 1.7, itemRotY: 0, itemOffsetY: -0.2, offsetX: 0, spacingZ: 55, faceRoad: false };
     SceneEditor.register('obstacles_layer', obsGroup, obsCfg);
 
-    // Брёвна (wood_obstacle.glb) — только в препятствиях на полосе в лесу
-    const obsFiles = isForest
-      ? ['wood_obstacle.glb', 'concrete_road_barrier.glb']
-      : ['obstacle_city.glb', 'road_blocker_city.glb', 'concrete_road_barrier.glb'];
-    obsFiles.forEach((file) => {
+    obsFiles.forEach(({ file, size }) => {
       ThreeEngine.loadGLB([file], () => null, (m, ok) => {
-        if (ok && m) { normalizeModelSize(m, 3.2); this.obstacleProtos.push(m); }
+        if (ok && m) { normalizeModelSize(m, size); this.obstacleProtos.push(m); }
         Preloader.step('Препятствия готовы');
       });
     });
@@ -659,8 +703,11 @@ const Race = {
 
   showRadio(text, isGlitch = false) {
     const box = document.getElementById('radio-box');
-    document.getElementById('radio-sender').textContent = isGlitch ? 'ПОМЕХА КАНАЛА · ???' : 'РАЦИЯ · ЛИАН';
-    document.getElementById('radio-text').textContent = text;
+    const sender = document.getElementById('radio-sender');
+    const body = document.getElementById('radio-text');
+    if (!box || !sender || !body) return;
+    sender.textContent = isGlitch ? 'ПОМЕХА КАНАЛА · ???' : 'РАЦИЯ · ЛИАН';
+    body.textContent = text;
     box.classList.toggle('glitch', isGlitch);
     box.style.display = 'block';
     clearTimeout(this._rt);
@@ -671,9 +718,15 @@ const Race = {
     if (!this.playing || this.paused || this.type !== 'chase') return;
     ThreeEngine.shake = 0.85;
     this.chaseDist = Math.min(100, this.chaseDist + 24);
-    document.getElementById('chase-progress').style.width = this.chaseDist + '%';
+    const bar = document.getElementById('chase-progress');
+    if (bar) bar.style.width = this.chaseDist + '%';
     this.showRadio('Щёлк… [помеха]: «Да, вот так. Прижми его к борту.»', true);
-    if (this.chaseDist >= 100) { this.puzzles = 1; document.getElementById('race-puzzles').textContent = '1'; this.finish(true, true); }
+    if (this.chaseDist >= 100) {
+      this.puzzles = 1;
+      const puz = document.getElementById('race-puzzles');
+      if (puz) puz.textContent = '1';
+      this.finish(true, true);
+    }
   },
 
   spawnItem() {
@@ -692,7 +745,7 @@ const Race = {
         mesh.rotation.y += obsCfg.itemRotY;
         mesh.position.set(x + (this.layers.obstacles_layer?.position.x || 0), obsCfg.itemOffsetY, -135);
       } else {
-        mesh.position.set(x, -0.15, -135);
+        mesh.position.set(x, -0.2, -135);
       }
       if (this.layers.obstacles_layer) this.layers.obstacles_layer.add(mesh);
       else ThreeEngine.scene.add(mesh);
@@ -738,7 +791,8 @@ const Race = {
     if (this.type === 'chase' && this.rival) {
       this.rival.position.x = Math.sin(Date.now() * 0.0014) * 4.0;
       this.chaseDist = Math.min(100, this.chaseDist + 0.045);
-      document.getElementById('chase-progress').style.width = this.chaseDist + '%';
+      const bar = document.getElementById('chase-progress');
+      if (bar) bar.style.width = this.chaseDist + '%';
       if (this.chaseDist >= 100) { this.puzzles = 1; this.finish(true, false); return; }
     }
 
@@ -751,8 +805,17 @@ const Race = {
       if (it.kind === 'puzzle') it.mesh.rotation.y += 0.06;
       const worldX = it.inObsLayer && this.layers.obstacles_layer ? it.mesh.position.x + this.layers.obstacles_layer.position.x : it.mesh.position.x;
       if (it.mesh.position.z > -2.4 && it.mesh.position.z < 2.4 && Math.abs(worldX - this.player.position.x) < 1.8) {
-        if (it.kind === 'puzzle') { this.puzzles++; document.getElementById('race-puzzles').textContent = String(this.puzzles); }
-        else { this.hp--; ThreeEngine.shake = 0.9; document.getElementById('race-hp').textContent = String(this.hp); if (this.hp <= 0) { this.finish(false); return; } }
+        if (it.kind === 'puzzle') {
+          this.puzzles++;
+          const puz = document.getElementById('race-puzzles');
+          if (puz) puz.textContent = String(this.puzzles);
+        } else {
+          this.hp--;
+          ThreeEngine.shake = 0.9;
+          const hpEl = document.getElementById('race-hp');
+          if (hpEl) hpEl.textContent = String(this.hp);
+          if (this.hp <= 0) { this.finish(false); return; }
+        }
         if (it.inObsLayer && this.layers.obstacles_layer) this.layers.obstacles_layer.remove(it.mesh);
         else ThreeEngine.scene.remove(it.mesh);
         this.items.splice(i, 1); continue;
@@ -783,7 +846,7 @@ const Garage = {
     { name: 'Лево',  yaw: Math.PI / 2 }
   ],
   rig: { distance: 6.2, height: 1.8, targetY: -0.2, fov: 78 },
-  pivot: null,
+  pivot: null, dirtGroup: null,
   viewIdx: 0, tool: 'foam', camaro: null, dirtSpots: [], sprayParticles: null, sprayActive: false,
   holdTimer: null, holdKey: null, holdPct: 0,
 
@@ -815,16 +878,19 @@ const Garage = {
     SceneEditor.register('camaro', this.camaro);
     SceneEditor.register('camera', ThreeEngine.camera);
 
+    const dirtState = App?.state?.dirt || [60, 60, 60, 60];
+    this.dirtGroup = new THREE.Group();
+    ThreeEngine.scene.add(this.dirtGroup);
     this.dirtSpots = [];
     const dirtPools = [['Dirt1.PNG', 'Dirt1.png'], ['Dirt2.PNG', 'Dirt2.png'], ['Dirt3.PNG', 'Dirt3.png']];
     const coords = [[0, 1.15, 2.85, 0], [0.4, 1.1, -2.85, Math.PI], [1.5, 1.15, 0, Math.PI / 2], [-1.5, 1.15, 0, -Math.PI / 2]];
     coords.forEach(([x, y, z, ry], i) => {
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: (App.state.dirt[i] / 100) * 0.9, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: ((dirtState[i] ?? 60) / 100) * 0.9, side: THREE.DoubleSide });
       loadTextureSmart(dirtPools[i % 3], (tex) => { mat.map = tex; mat.needsUpdate = true; });
-      const spot = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.05), mat);
-      spot.position.set(x, y, z); spot.rotation.y = ry;
-      ThreeEngine.scene.add(spot);
-      this.dirtSpots.push(spot);
+      const spotMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.05), mat);
+      spotMesh.position.set(x, y, z); spotMesh.rotation.y = ry;
+      this.dirtGroup.add(spotMesh);
+      this.dirtSpots.push(spotMesh);
     });
 
     const pGeo = new THREE.BufferGeometry();
@@ -841,7 +907,7 @@ const Garage = {
 
     this.updateCameraRig(true);
     this.updateUI();
-    App.goTo('garage-hud');
+    App?.goTo?.('garage-hud');
     SceneEditor.setButtonVisible(true);
 
     Preloader.begin(2, () => this.say('База готова. Переходим к механике игры.'));
@@ -858,8 +924,38 @@ const Garage = {
       this.camaro = m;
       ThreeEngine.scene.add(this.camaro);
       SceneEditor.register('camaro', this.camaro);
+      this.syncDirtToCar();
       Preloader.step('Камаро загружена');
     }, null, true);
+  },
+
+  syncDirtToCar() {
+    if (!this.dirtGroup || !this.camaro) return;
+    this.dirtGroup.position.copy(this.camaro.position);
+    this.dirtGroup.rotation.copy(this.camaro.rotation);
+
+    const box = new THREE.Box3().setFromObject(this.camaro);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+
+    const sx = Math.max(1.8, size.x * 0.52);
+    const sz = Math.max(2.6, size.z * 0.52);
+    const cy = center.y - this.camaro.position.y;
+
+    const localCoords = [
+      [0, cy, sz, 0],
+      [0, cy, -sz, Math.PI],
+      [sx, cy, 0, Math.PI / 2],
+      [-sx, cy, 0, -Math.PI / 2]
+    ];
+
+    this.dirtSpots.forEach((spot, i) => {
+      const [x, y, z, ry] = localCoords[i];
+      spot.position.set(x, y, z);
+      spot.rotation.y = ry;
+    });
   },
 
   updateCameraRig(instant = false) {
@@ -896,29 +992,37 @@ const Garage = {
   nextView() { this.viewIdx = (this.viewIdx + 1) % 4; this.updateUI(); },
   setTool(t) { this.tool = t; document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === t)); },
   scrub() {
-    if (ThreeEngine.mode !== 'garage') return;
+    if (ThreeEngine.mode !== 'garage' || !App?.state?.dirt) return;
     const i = this.viewIdx;
     const delta = this.tool === 'water' ? 6 : this.tool === 'foam' ? 4 : 3;
     App.state.dirt[i] = Math.max(0, App.state.dirt[i] - delta);
     if (this.dirtSpots[i]) this.dirtSpots[i].material.opacity = (App.state.dirt[i] / 100) * 0.9;
     if (this.tool === 'water') { this.sprayActive = true; clearTimeout(this._sp); this._sp = setTimeout(() => { this.sprayActive = false; }, 260); }
-    App.save(); this.updateUI();
+    App.save?.(); this.updateUI();
   },
   startHold(key) {
     this.holdKey = key; this.holdPct = 0; clearInterval(this.holdTimer);
     this.holdTimer = setInterval(() => {
       this.holdPct += 5;
-      document.getElementById('hold-progress-bar').style.width = this.holdPct + '%';
+      const bar = document.getElementById('hold-progress-bar');
+      if (bar) bar.style.width = this.holdPct + '%';
       if (this.holdPct >= 100) {
         this.stopHold();
-        App.state.checks[key] = Math.min(100, App.state.checks[key] + 25);
-        App.state.care = Math.min(100, App.state.care + 4);
+        if (App?.state?.checks) {
+          App.state.checks[key] = Math.min(100, (App.state.checks[key] || 0) + 25);
+          App.state.care = Math.min(100, (App.state.care || 0) + 4);
+          App.save?.();
+        }
         this.say('Подровнял. Хуже точно не будет.');
-        App.save(); this.updateUI();
+        this.updateUI();
       }
     }, 60);
   },
-  stopHold() { clearInterval(this.holdTimer); document.getElementById('hold-progress-bar').style.width = '0%'; },
+  stopHold() {
+    clearInterval(this.holdTimer);
+    const bar = document.getElementById('hold-progress-bar');
+    if (bar) bar.style.width = '0%';
+  },
   funAction(kind) {
     if (kind === 'dust') this.say('Пылинка сдута. Всё, официально схожу с ума.');
     else if (kind === 'pet') this.say('Ну-ну, тише. Обещаю больше не царапать на поворотах.');
@@ -926,21 +1030,25 @@ const Garage = {
   },
   say(text) {
     const el = document.getElementById('garage-quote');
+    if (!el) return;
     el.textContent = text; el.style.opacity = '1';
     clearTimeout(this._qt); this._qt = setTimeout(() => { el.style.opacity = '0'; }, 3000);
   },
   updateUI() {
-    document.getElementById('garage-side-name').textContent = this.views[this.viewIdx].name;
-    const avgDirt = App.state.dirt.reduce((a, b) => a + b, 0) / 4;
-    document.getElementById('garage-clean').textContent = String(Math.round(100 - avgDirt));
-    document.getElementById('garage-care').textContent = String(App.state.care);
-    document.getElementById('chk-oil').textContent = String(App.state.checks.oil);
-    document.getElementById('chk-brakes').textContent = String(App.state.checks.brakes);
-    document.getElementById('chk-tires').textContent = String(App.state.checks.tires);
+    const st = App?.state || { dirt: [60, 60, 60, 60], care: 50, checks: { oil: 50, brakes: 50, tires: 50 } };
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setTxt('garage-side-name', this.views[this.viewIdx].name);
+    const avgDirt = st.dirt.reduce((a, b) => a + b, 0) / 4;
+    setTxt('garage-clean', Math.round(100 - avgDirt));
+    setTxt('garage-care', st.care);
+    setTxt('chk-oil', st.checks.oil);
+    setTxt('chk-brakes', st.checks.brakes);
+    setTxt('chk-tires', st.checks.tires);
   },
   update() {
     if (SceneEditor.open) return;
     this.updateCameraRig(false);
+    this.syncDirtToCar();
     if (this.sprayParticles) {
       this.sprayParticles.visible = this.sprayActive;
       if (this.sprayActive) {
