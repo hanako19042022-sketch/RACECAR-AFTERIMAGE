@@ -33,8 +33,8 @@
     </button>
   </div>
 
-  <!-- ПАНЕЛЬ КОНСТРУКТОРА (БЕЗ ЛИМИТОВ + РУЧНОЙ ВВОД) -->
-  <div id="scene-editor-panel" style="display:none;position:fixed;top:92px;right:14px;z-index:45;width:min(94vw,340px);max-height:78vh;overflow:auto;background:rgba(8,12,22,0.96);border:1px solid rgba(52,211,153,0.6);border-radius:14px;padding:12px;color:#f1f5f9;font-size:12px;box-shadow:0 16px 40px rgba(0,0,0,0.8);">
+  <!-- ПАНЕЛЬ КОНСТРУКТОРА (БЕЗ ЛИМИТОВ + РУЧНОЙ ВВОД + НАСТРОЙКА ЭЛЕМЕНТОВ) -->
+  <div id="scene-editor-panel" style="display:none;position:fixed;top:92px;right:14px;z-index:45;width:min(94vw,346px);max-height:78vh;overflow:auto;background:rgba(8,12,22,0.96);border:1px solid rgba(52,211,153,0.6);border-radius:14px;padding:12px;color:#f1f5f9;font-size:12px;box-shadow:0 16px 40px rgba(0,0,0,0.8);">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
       <b style="color:#34d399;">Конструктор сцен</b>
       <button onclick="SceneEditor.toggle()" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px;">✕</button>
@@ -44,12 +44,14 @@
     <select id="ed-target" onchange="SceneEditor.syncFromTarget()" style="width:100%;padding:6px;border-radius:8px;background:#0f172a;color:#fff;border:1px solid #334155;margin-bottom:8px;"></select>
 
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;margin-bottom:8px;">
-      <button class="btn-mini" onclick="SceneEditor.rotate90()">↻ +90°</button>
-      <button class="btn-mini" onclick="SceneEditor.scaleMul(1.5)">🔍 ×1.5</button>
+      <button class="btn-mini" onclick="SceneEditor.rotate90()">↻ +90° (элемент)</button>
+      <button class="btn-mini" onclick="SceneEditor.scaleItemMul(1.25)">🔍 ×1.25 (элемент)</button>
       <button class="btn-mini" onclick="SceneEditor.centerObject()">🎯 В 0</button>
     </div>
 
     <div id="ed-sliders" style="display:flex;flex-direction:column;gap:7px;"></div>
+    <div id="ed-item-controls" style="display:flex;flex-direction:column;gap:7px;margin-top:8px;padding-top:8px;border-top:1px solid #334155;"></div>
+    <div id="ed-rig-controls" style="display:flex;flex-direction:column;gap:7px;margin-top:8px;padding-top:8px;border-top:1px solid #334155;"></div>
 
     <div style="display:flex;gap:6px;margin-top:10px;">
       <button class="btn btn-primary btn-sm" style="flex:1;" onclick="SceneEditor.copyJSON()">📋 JSON</button>
