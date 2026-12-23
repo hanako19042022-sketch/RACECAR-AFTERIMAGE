@@ -1,4 +1,4 @@
-// --- 3D-ДВИЖОК: КОНСТРУКТОР БЕЗ ЛИМИТОВ + РАЗДЕЛЬНЫЕ СЛОИ ---
+// --- 3D-ДВИЖОК: КОНСТРУКТОР ПО ЭЛЕМЕНТАМ + ОРБИТАЛЬНЫЙ РИГ ГАРАЖА ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
 const ASSET_BASE = '';
@@ -27,20 +27,14 @@ function normalizeModelSize(obj, targetMaxDim) {
   obj.position.y -= box2.min.y;
 }
 
-function boostCarVisibility(obj, tintHex = null) {
+// Мягкая защита от полного «провала» в чёрный БЕЗ перекраски оттенка
+function keepNativeMaterials(obj) {
   obj.traverse((child) => {
     if (!child.isMesh || !child.material) return;
     const mats = Array.isArray(child.material) ? child.material : [child.material];
     mats.forEach((m) => {
-      if ('metalness' in m) m.metalness = Math.min(m.metalness ?? 0.3, 0.35);
-      if ('roughness' in m) m.roughness = Math.max(m.roughness ?? 0.4, 0.35);
-      if (tintHex && m.color) {
-        const lum = m.color.r + m.color.g + m.color.b;
-        if (lum < 0.35) m.color.setHex(tintHex);
-      }
-      if ('emissive' in m && m.color) {
-        m.emissive.copy(m.color).multiplyScalar(0.28);
-      }
+      if ('metalness' in m && m.metalness > 0.85) m.metalness = 0.55;
+      if ('roughness' in m && m.roughness < 0.15) m.roughness = 0.25;
       m.needsUpdate = true;
     });
   });
@@ -99,7 +93,8 @@ const Preloader = {
 const SceneEditor = {
   open: false,
   targets: {},
-  customOverrides: JSON.parse(localStorage.getItem('racecar_3d_overrides_v2') || '{}'),
+  layerConfigs: {},
+  customOverrides: JSON.parse(localStorage.getItem('racecar_3d_overrides_final') || '{}'),
 
   setButtonVisible(v) {
     document.getElementById('btn-toggle-editor').style.display = v ? 'block' : 'none';
@@ -116,11 +111,13 @@ const SceneEditor = {
       this.refreshTargets();
     }
   },
-  register(key, obj) {
+  register(key, obj, layerConfig = null) {
     this.targets[key] = obj;
+    if (layerConfig) this.layerConfigs[key] = layerConfig;
+
     const isGarageCam = key === 'camera' && ThreeEngine.mode === 'garage';
-    if (!isGarageCam && this.customOverrides[key] && obj) {
-      const ov = this.customOverrides[key];
+    const ov = this.customOverrides[key];
+    if (!isGarageCam && ov && obj) {
       if (obj.position) obj.position.set(ov.x ?? obj.position.x, ov.y ?? obj.position.y, ov.z ?? obj.position.z);
       if (obj.rotation && ov.ry != null) obj.rotation.y = ov.ry;
       if (obj.isCamera && ov.s != null) {
@@ -129,10 +126,22 @@ const SceneEditor = {
       } else if (obj.scale && ov.s != null) {
         obj.scale.setScalar(ov.s);
       }
+      if (layerConfig) {
+        layerConfig.itemScale = ov.itemScale ?? layerConfig.itemScale;
+        layerConfig.itemRotY = ov.itemRotY ?? layerConfig.itemRotY;
+        layerConfig.itemOffsetY = ov.itemOffsetY ?? layerConfig.itemOffsetY;
+        layerConfig.offsetX = ov.offsetX ?? layerConfig.offsetX;
+        layerConfig.spacingZ = ov.spacingZ ?? layerConfig.spacingZ;
+        Race.applyLayerConfig(key);
+      }
+      if (key === 'garage_pivot' && ThreeEngine.mode === 'garage' && ov.rig) {
+        Object.assign(Garage.rig, ov.rig);
+        Garage.updateCameraRig(true);
+      }
     }
     if (this.open) this.refreshTargets();
   },
-  clear() { this.targets = {}; },
+  clear() { this.targets = {}; this.layerConfigs = {}; },
   refreshTargets() {
     const sel = document.getElementById('ed-target');
     const prev = sel.value;
@@ -147,12 +156,47 @@ const SceneEditor = {
   },
   current() {
     const k = document.getElementById('ed-target').value;
-    return { key: k, obj: this.targets[k] };
+    return { key: k, obj: this.targets[k], cfg: this.layerConfigs[k] };
+  },
+  addSliderRow(parent, key, obj, isCam, cfg, d, onChangeExtra = null) {
+    const row = document.createElement('div');
+    const numInput = document.createElement('input');
+    numInput.type = 'number'; numInput.step = d.step; numInput.value = Number(d.get()).toFixed(2);
+    numInput.style.cssText = 'width:78px;padding:2px 5px;border-radius:6px;background:#0f172a;color:#fde68a;border:1px solid #334155;font-size:11px;';
+
+    const rangeInput = document.createElement('input');
+    rangeInput.type = 'range'; rangeInput.min = d.min; rangeInput.max = d.max; rangeInput.step = d.step;
+    rangeInput.value = Math.max(d.min, Math.min(d.max, d.get()));
+    rangeInput.style.width = '100%';
+
+    const applyVal = (v) => {
+      if (!Number.isFinite(v)) return;
+      d.set(v);
+      numInput.value = v.toFixed(2);
+      rangeInput.value = Math.max(d.min, Math.min(d.max, v));
+      if (onChangeExtra) onChangeExtra();
+      this.saveOverride(key, obj, isCam, cfg);
+    };
+
+    rangeInput.oninput = () => applyVal(parseFloat(rangeInput.value));
+    numInput.onchange = () => applyVal(parseFloat(numInput.value));
+
+    const top = document.createElement('div');
+    top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;';
+    top.innerHTML = `<span>${d.label}</span>`;
+    top.appendChild(numInput);
+    row.appendChild(top);
+    row.appendChild(rangeInput);
+    parent.appendChild(row);
   },
   syncFromTarget() {
-    const { key, obj } = this.current();
+    const { key, obj, cfg } = this.current();
     const wrap = document.getElementById('ed-sliders');
+    const itemWrap = document.getElementById('ed-item-controls');
+    const rigWrap = document.getElementById('ed-rig-controls');
     wrap.innerHTML = '';
+    itemWrap.innerHTML = '';
+    rigWrap.innerHTML = '';
     if (!obj) return;
 
     const isCam = obj.isCamera;
@@ -163,84 +207,99 @@ const SceneEditor = {
     };
 
     const defs = [
-      { label: 'X', min: -120, max: 120, step: 0.5, get: () => obj.position.x, set: v => obj.position.x = v },
-      { label: 'Y', min: -60, max: 80, step: 0.5, get: () => obj.position.y, set: v => obj.position.y = v },
-      { label: 'Z', min: -140, max: 80, step: 0.5, get: () => obj.position.z, set: v => obj.position.z = v },
-      { label: isCam ? 'FOV' : 'Scale', min: isCam ? 25 : 0.01, max: isCam ? 130 : 250, step: isCam ? 1 : 0.25, get: getScale, set: setScale },
-      { label: 'Rot Y', min: -6.28, max: 6.28, step: 0.05, get: () => obj.rotation.y, set: v => obj.rotation.y = v }
+      { label: 'Слой X', min: -120, max: 120, step: 0.5, get: () => obj.position.x, set: v => obj.position.x = v },
+      { label: 'Слой Y', min: -60, max: 80, step: 0.5, get: () => obj.position.y, set: v => obj.position.y = v },
+      { label: 'Слой Z', min: -140, max: 80, step: 0.5, get: () => obj.position.z, set: v => obj.position.z = v },
+      { label: isCam ? 'FOV' : 'Слой Scale', min: isCam ? 25 : 0.05, max: isCam ? 130 : 20, step: isCam ? 1 : 0.1, get: getScale, set: setScale },
+      { label: 'Слой Rot Y', min: -6.28, max: 6.28, step: 0.05, get: () => obj.rotation.y, set: v => obj.rotation.y = v }
     ];
+    defs.forEach(d => this.addSliderRow(wrap, key, obj, isCam, cfg, d));
 
-    defs.forEach(d => {
-      const row = document.createElement('div');
-      const numInput = document.createElement('input');
-      numInput.type = 'number'; numInput.step = d.step; numInput.value = d.get().toFixed(2);
-      numInput.style.cssText = 'width:76px;padding:2px 5px;border-radius:6px;background:#0f172a;color:#fde68a;border:1px solid #334155;font-size:11px;';
+    if (cfg) {
+      const title = document.createElement('div');
+      title.style.cssText = 'color:#34d399;font-weight:700;';
+      title.textContent = 'Настройки КАЖДОГО элемента отдельно:';
+      itemWrap.appendChild(title);
 
-      const rangeInput = document.createElement('input');
-      rangeInput.type = 'range'; rangeInput.min = d.min; rangeInput.max = d.max; rangeInput.step = d.step;
-      rangeInput.value = Math.max(d.min, Math.min(d.max, d.get()));
-      rangeInput.style.width = '100%';
+      const itemDefs = [
+        { label: 'Размер элемента', min: 0.1, max: 12, step: 0.1, get: () => cfg.itemScale, set: v => cfg.itemScale = v },
+        { label: 'Поворот элемента Y', min: -6.28, max: 6.28, step: 0.05, get: () => cfg.itemRotY, set: v => cfg.itemRotY = v },
+        { label: 'Высота элемента Y', min: -25, max: 25, step: 0.25, get: () => cfg.itemOffsetY, set: v => cfg.itemOffsetY = v },
+        { label: 'Отступ от дороги X', min: 0, max: 80, step: 0.5, get: () => cfg.offsetX, set: v => cfg.offsetX = v },
+        { label: 'Шаг между ними Z', min: 4, max: 120, step: 1, get: () => cfg.spacingZ, set: v => cfg.spacingZ = v }
+      ];
+      itemDefs.forEach(d => this.addSliderRow(itemWrap, key, obj, isCam, cfg, d, () => Race.applyLayerConfig(key)));
+    }
 
-      const applyVal = (v) => {
-        if (!Number.isFinite(v)) return;
-        d.set(v);
-        numInput.value = v.toFixed(2);
-        rangeInput.value = Math.max(d.min, Math.min(d.max, v));
-        this.saveOverride(key, obj, isCam);
-      };
+    if (key === 'garage_pivot' && ThreeEngine.mode === 'garage') {
+      const title = document.createElement('div');
+      title.style.cssText = 'color:#38bdf8;font-weight:700;';
+      title.textContent = 'Общая орбита камеры (все 4 стороны):';
+      rigWrap.appendChild(title);
 
-      rangeInput.oninput = () => applyVal(parseFloat(rangeInput.value));
-      numInput.onchange = () => applyVal(parseFloat(numInput.value));
-
-      const top = document.createElement('div');
-      top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;';
-      top.innerHTML = `<span>${d.label}</span>`;
-      top.appendChild(numInput);
-      row.appendChild(top);
-      row.appendChild(rangeInput);
-      wrap.appendChild(row);
-    });
+      const rigDefs = [
+        { label: 'Дистанция (зум)', min: 2.0, max: 24.0, step: 0.2, get: () => Garage.rig.distance, set: v => Garage.rig.distance = v },
+        { label: 'Высота камеры', min: 0.2, max: 10.0, step: 0.1, get: () => Garage.rig.height, set: v => Garage.rig.height = v },
+        { label: 'Точка прицела Y', min: -1.0, max: 5.0, step: 0.1, get: () => Garage.rig.targetY, set: v => Garage.rig.targetY = v },
+        { label: 'FOV гаража', min: 30, max: 110, step: 1, get: () => Garage.rig.fov, set: v => Garage.rig.fov = v }
+      ];
+      rigDefs.forEach(d => this.addSliderRow(rigWrap, key, obj, isCam, cfg, d, () => Garage.updateCameraRig(true)));
+    }
   },
-  saveOverride(key, obj, isCam) {
+  saveOverride(key, obj, isCam, cfg = null) {
+    const prev = this.customOverrides[key] || {};
     this.customOverrides[key] = {
+      ...prev,
       x: +obj.position.x.toFixed(3),
       y: +obj.position.y.toFixed(3),
       z: +obj.position.z.toFixed(3),
       ry: +(obj.rotation.y || 0).toFixed(3),
-      s: +(isCam ? ThreeEngine.camera.fov : obj.scale.x).toFixed(3)
+      s: +(isCam ? ThreeEngine.camera.fov : obj.scale.x).toFixed(3),
+      ...(cfg ? {
+        itemScale: +cfg.itemScale.toFixed(3),
+        itemRotY: +cfg.itemRotY.toFixed(3),
+        itemOffsetY: +cfg.itemOffsetY.toFixed(3),
+        offsetX: +cfg.offsetX.toFixed(3),
+        spacingZ: +cfg.spacingZ.toFixed(3)
+      } : {}),
+      ...(key === 'garage_pivot' && ThreeEngine.mode === 'garage' ? {
+        rig: { ...Garage.rig }
+      } : {})
     };
-    localStorage.setItem('racecar_3d_overrides_v2', JSON.stringify(this.customOverrides));
+    localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides));
   },
   rotate90() {
-    const { key, obj } = this.current();
+    const { key, obj, cfg } = this.current();
     if (!obj || obj.isCamera) return;
-    obj.rotation.y += Math.PI * 0.5;
-    this.saveOverride(key, obj, false);
+    if (cfg) { cfg.itemRotY += Math.PI * 0.5; Race.applyLayerConfig(key); }
+    else obj.rotation.y += Math.PI * 0.5;
+    this.saveOverride(key, obj, false, cfg);
     this.syncFromTarget();
   },
-  scaleMul(k) {
-    const { key, obj } = this.current();
+  scaleItemMul(k) {
+    const { key, obj, cfg } = this.current();
     if (!obj || obj.isCamera) return;
-    obj.scale.multiplyScalar(k);
-    this.saveOverride(key, obj, false);
+    if (cfg) { cfg.itemScale *= k; Race.applyLayerConfig(key); }
+    else obj.scale.multiplyScalar(k);
+    this.saveOverride(key, obj, false, cfg);
     this.syncFromTarget();
   },
   centerObject() {
-    const { key, obj } = this.current();
+    const { key, obj, cfg } = this.current();
     if (!obj || obj.isCamera) return;
     obj.position.set(0, 0, 0);
-    this.saveOverride(key, obj, false);
+    this.saveOverride(key, obj, false, cfg);
     this.syncFromTarget();
   },
   resetCurrent() {
     const { key } = this.current();
     delete this.customOverrides[key];
-    localStorage.setItem('racecar_3d_overrides_v2', JSON.stringify(this.customOverrides));
+    localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides));
     alert('Сброшено: ' + key + '. Переоткрой сцену.');
   },
   resetAll() {
     this.customOverrides = {};
-    localStorage.removeItem('racecar_3d_overrides_v2');
+    localStorage.removeItem('racecar_3d_overrides_final');
     alert('Все слои сброшены. Переоткрой сцену.');
   },
   copyJSON() {
@@ -270,6 +329,15 @@ const ThreeEngine = {
     this.fxCtx = this.fxCanvas.getContext('2d');
     this.resize();
     window.addEventListener('resize', () => this.resize());
+
+    canvas.addEventListener('wheel', (e) => {
+      if (this.mode !== 'garage') return;
+      e.preventDefault();
+      Garage.rig.distance = Math.max(2.0, Math.min(24.0, Garage.rig.distance + e.deltaY * 0.005));
+      Garage.updateCameraRig(true);
+      if (Garage.pivot) SceneEditor.saveOverride('garage_pivot', Garage.pivot, false);
+      if (SceneEditor.open && SceneEditor.current().key === 'garage_pivot') SceneEditor.syncFromTarget();
+    }, { passive: false });
 
     for (let i = 0; i < 36; i++) {
       this.speedLines.push({
@@ -317,14 +385,14 @@ const ThreeEngine = {
     });
   },
 
-  loadGLB(candidates, fallbackMesh, onLoad, targetSize = null, tintHex = null) {
+  loadGLB(candidates, fallbackMesh, onLoad, targetSize = null) {
     const list = Array.isArray(candidates) ? candidates : [candidates];
     let idx = 0;
     const tryNext = () => {
       if (idx >= list.length) { onLoad(fallbackMesh(), false); return; }
       loader.load(assetUrl(list[idx++]), (gltf) => {
         const m = gltf.scene;
-        boostCarVisibility(m, tintHex);
+        keepNativeMaterials(m);
         if (targetSize) normalizeModelSize(m, targetSize);
         onLoad(m, true);
       }, undefined, tryNext);
@@ -349,6 +417,21 @@ const Race = {
     if (btn) btn.textContent = this.paused ? '▶ Продолжить' : '⏸ Пауза';
   },
 
+  applyLayerConfig(key) {
+    const layer = this.layers[key];
+    const cfg = SceneEditor.layerConfigs[key];
+    if (!layer || !cfg) return;
+    layer.children.forEach((cl, i) => {
+      const side = cl.userData.side ?? (i % 2 === 0 ? -1 : 1);
+      cl.scale.setScalar(cfg.itemScale);
+      cl.position.x = side * cfg.offsetX;
+      cl.position.y = cfg.itemOffsetY;
+      cl.position.z = -(cl.userData.index ?? i) * cfg.spacingZ + (cl.userData.zBias ?? 0);
+      const baseYaw = cfg.faceRoad ? (side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5) : 0;
+      cl.rotation.y = baseYaw + cfg.itemRotY;
+    });
+  },
+
   start({ type = 'puzzles', biome = 'night', onEnd = null } = {}) {
     this.playing = false; this.paused = false; clearInterval(this.timerInt);
     this.type = type; this.biome = biome; this.onEnd = onEnd;
@@ -368,8 +451,8 @@ const Race = {
     const fogColor = isForest ? 0x9db0a6 : 0x223352;
     ThreeEngine.scene.fog = new THREE.FogExp2(fogColor, isForest ? 0.014 : 0.012);
 
-    ThreeEngine.scene.add(new THREE.HemisphereLight(isForest ? 0xf0fdf4 : 0xbae6fd, isForest ? 0x2f483b : 0x1e293b, 1.9));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    ThreeEngine.scene.add(new THREE.HemisphereLight(isForest ? 0xf0fdf4 : 0xbae6fd, isForest ? 0x2f483b : 0x1e293b, 1.85));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
     keyLight.position.set(10, 22, 14);
     ThreeEngine.scene.add(keyLight);
 
@@ -443,7 +526,7 @@ const Race = {
       ThreeEngine.scene.add(this.player);
       SceneEditor.register('player_aston', this.player);
       Preloader.step('Aston Martin готов');
-    }, 7.4, 0x10b981);
+    }, 7.4);
 
     if (type === 'chase') {
       this.rival = fallbackCar(0xe11d48);
@@ -457,8 +540,14 @@ const Race = {
         ThreeEngine.scene.add(this.rival);
         SceneEditor.register('rival', this.rival);
         Preloader.step('Соперник готов');
-      }, 7.4, 0xe11d48);
+      }, 7.4);
     }
+
+    const obsGroup = new THREE.Group();
+    ThreeEngine.scene.add(obsGroup);
+    this.layers.obstacles_layer = obsGroup;
+    const obsCfg = { itemScale: 1, itemRotY: 0, itemOffsetY: -0.15, offsetX: 0, spacingZ: 1, faceRoad: false };
+    SceneEditor.register('obstacles_layer', obsGroup, obsCfg);
 
     const obsFiles = isForest
       ? ['wood_obstacle.glb', 'concrete_road_barrier.glb']
@@ -495,79 +584,36 @@ const Race = {
   },
 
   buildSeparateLayers(isForest) {
-    const makeLayer = (key) => {
+    const addLayer = (key, files, count, cfg, baseSize) => {
       const g = new THREE.Group();
       ThreeEngine.scene.add(g);
       this.layers[key] = g;
-      SceneEditor.register(key, g);
-      return g;
+      const layerCfg = { ...cfg };
+      SceneEditor.register(key, g, layerCfg);
+
+      ThreeEngine.loadGLB(files, () => null, (m, ok) => {
+        if (!ok || !m) return;
+        normalizeModelSize(m, baseSize);
+        for (let i = 0; i < count; i++) {
+          const side = cfg.altSide ? (i % 2 === 0 ? -1 : 1) : (cfg.side || -1);
+          const cl = m.clone();
+          cl.userData = { index: i, side, zBias: cfg.zBias || 0 };
+          g.add(cl);
+        }
+        this.applyLayerConfig(key);
+      });
     };
 
     if (isForest) {
-      const treesLayer = makeLayer('trees_group');
-      const logsLayer = makeLayer('logs_group');
-      ThreeEngine.loadGLB(['tree1.glb'], () => null, (m, ok) => {
-        if (!ok || !m) return;
-        normalizeModelSize(m, 13);
-        for (let i = 0; i < 16; i++) {
-          const side = i % 2 === 0 ? -1 : 1;
-          const cl = m.clone();
-          cl.position.set(side * 10.5, -0.5, -i * 18);
-          treesLayer.add(cl);
-        }
-      });
-      ThreeEngine.loadGLB(['Tree2.glb'], () => null, (m, ok) => {
-        if (!ok || !m) return;
-        normalizeModelSize(m, 12);
-        for (let i = 0; i < 12; i++) {
-          const side = i % 2 === 0 ? 1 : -1;
-          const cl = m.clone();
-          cl.position.set(side * 11.5, -0.5, -i * 24 - 8);
-          logsLayer.add(cl);
-        }
-      });
+      addLayer('trees_group', ['tree1.glb'], 16, { itemScale: 1, itemRotY: 0, itemOffsetY: -1.1, offsetX: 10.2, spacingZ: 18, altSide: true, faceRoad: false }, 13);
+      addLayer('logs_group', ['Tree2.glb'], 12, { itemScale: 1, itemRotY: Math.PI * 0.5, itemOffsetY: -1.2, offsetX: 9.8, spacingZ: 24, altSide: true, zBias: -8, faceRoad: false }, 12);
       Preloader.step('Лес готов');
       return;
     }
 
-    const lampsLayer = makeLayer('lamps_group');
-    const billboardsLayer = makeLayer('billboards_group');
-    const stadiumLayer = makeLayer('stadium_group');
-
-    ThreeEngine.loadGLB(['streetlight.glb'], () => null, (m, ok) => {
-      if (!ok || !m) return;
-      normalizeModelSize(m, 9.5);
-      for (let i = 0; i < 20; i++) {
-        const side = i % 2 === 0 ? -1 : 1;
-        const cl = m.clone();
-        cl.position.set(side * 7.6, -1.2, -i * 18);
-        // Поворот лицом к дороге (развёрнуты друг на друга)
-        cl.rotation.y = side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-        lampsLayer.add(cl);
-      }
-    });
-
-    ThreeEngine.loadGLB(['billboard.glb'], () => null, (m, ok) => {
-      if (!ok || !m) return;
-      normalizeModelSize(m, 14);
-      for (let i = 0; i < 5; i++) {
-        const side = i % 2 === 0 ? -1 : 1;
-        const cl = m.clone();
-        cl.position.set(side * 16, -0.8, -i * 75 - 45);
-        cl.rotation.y = side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-        billboardsLayer.add(cl);
-      }
-    });
-
-    ThreeEngine.loadGLB(['Stadium_seating.glb'], () => null, (m, ok) => {
-      if (!ok || !m) return;
-      normalizeModelSize(m, 22);
-      const cl = m.clone();
-      cl.position.set(-28, -5.5, -120);
-      cl.rotation.y = Math.PI * 0.5;
-      stadiumLayer.add(cl);
-    });
-
+    addLayer('lamps_group', ['streetlight.glb'], 20, { itemScale: 1.35, itemRotY: 0, itemOffsetY: -1.4, offsetX: 7.6, spacingZ: 18, altSide: true, faceRoad: true }, 9.5);
+    addLayer('billboards_group', ['billboard.glb'], 5, { itemScale: 1, itemRotY: 0, itemOffsetY: -0.8, offsetX: 16, spacingZ: 75, altSide: true, zBias: -45, faceRoad: true }, 14);
+    addLayer('stadium_group', ['Stadium_seating.glb'], 2, { itemScale: 1, itemRotY: 0, itemOffsetY: -5.5, offsetX: 28, spacingZ: 180, altSide: true, zBias: -80, faceRoad: true }, 22);
     Preloader.step('Город готов');
   },
 
@@ -598,14 +644,26 @@ const Race = {
       mesh = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 0.3), new THREE.MeshBasicMaterial({ map: this.puzzleTex || null, color: this.puzzleTex ? 0xffffff : 0xfbbf24, transparent: true }));
       mesh.position.set(x, 1.4, -135);
     } else if (this.obstacleProtos.length > 0) {
-      mesh = this.obstacleProtos[Math.floor(Math.random() * this.obstacleProtos.length)].clone();
-      mesh.position.set(x, -0.15, -135);
+      const proto = this.obstacleProtos[Math.floor(Math.random() * this.obstacleProtos.length)];
+      mesh = proto.clone();
+      const obsCfg = SceneEditor.layerConfigs.obstacles_layer;
+      if (obsCfg) {
+        mesh.scale.multiplyScalar(obsCfg.itemScale);
+        mesh.rotation.y += obsCfg.itemRotY;
+        mesh.position.set(x + (this.layers.obstacles_layer?.position.x || 0), obsCfg.itemOffsetY, -135);
+      } else {
+        mesh.position.set(x, -0.15, -135);
+      }
+      if (this.layers.obstacles_layer) this.layers.obstacles_layer.add(mesh);
+      else ThreeEngine.scene.add(mesh);
+      this.items.push({ mesh, kind: 'obs', inObsLayer: true });
+      return;
     } else {
       mesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.2, 1.6), new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x991b1b, emissiveIntensity: 0.4 }));
       mesh.position.set(x, 0.6, -135);
     }
     ThreeEngine.scene.add(mesh);
-    this.items.push({ mesh, kind: isPuzzle ? 'puzzle' : 'obs' });
+    this.items.push({ mesh, kind: isPuzzle ? 'puzzle' : 'obs', inObsLayer: false });
   },
 
   update() {
@@ -624,7 +682,8 @@ const Race = {
     }
 
     const loopSpan = this.biome === 'forest' ? 300 : 360;
-    Object.values(this.layers).forEach(layer => {
+    Object.entries(this.layers).forEach(([key, layer]) => {
+      if (key === 'obstacles_layer') return;
       layer.children.forEach(p => {
         p.position.z += this.speed;
         if (p.position.z > 24) p.position.z -= loopSpan;
@@ -650,12 +709,19 @@ const Race = {
       const it = this.items[i];
       it.mesh.position.z += this.speed;
       if (it.kind === 'puzzle') it.mesh.rotation.y += 0.06;
-      if (it.mesh.position.z > -2.4 && it.mesh.position.z < 2.4 && Math.abs(it.mesh.position.x - this.player.position.x) < 1.8) {
+      const worldX = it.inObsLayer && this.layers.obstacles_layer ? it.mesh.position.x + this.layers.obstacles_layer.position.x : it.mesh.position.x;
+      if (it.mesh.position.z > -2.4 && it.mesh.position.z < 2.4 && Math.abs(worldX - this.player.position.x) < 1.8) {
         if (it.kind === 'puzzle') { this.puzzles++; document.getElementById('race-puzzles').textContent = String(this.puzzles); }
         else { this.hp--; ThreeEngine.shake = 0.9; document.getElementById('race-hp').textContent = String(this.hp); if (this.hp <= 0) { this.finish(false); return; } }
-        ThreeEngine.scene.remove(it.mesh); this.items.splice(i, 1); continue;
+        if (it.inObsLayer && this.layers.obstacles_layer) this.layers.obstacles_layer.remove(it.mesh);
+        else ThreeEngine.scene.remove(it.mesh);
+        this.items.splice(i, 1); continue;
       }
-      if (it.mesh.position.z > 16) { ThreeEngine.scene.remove(it.mesh); this.items.splice(i, 1); }
+      if (it.mesh.position.z > 16) {
+        if (it.inObsLayer && this.layers.obstacles_layer) this.layers.obstacles_layer.remove(it.mesh);
+        else ThreeEngine.scene.remove(it.mesh);
+        this.items.splice(i, 1);
+      }
     }
   },
 
@@ -668,14 +734,16 @@ const Race = {
   }
 };
 
-// --- 3D-ГАРАЖ (Камаро без лимита масштаба) ---
+// --- 3D-ГАРАЖ (Орбитальный риг камеры вокруг оси) ---
 const Garage = {
   views: [
-    { name: 'Перед', pos: [0, 1.2, 5.0],     look: [0, 1.15, 0], fov: 62 },
-    { name: 'Право', pos: [-4.8, 1.2, -0.2], look: [0, 1.15, 0], fov: 62 },
-    { name: 'Зад',   pos: [0, 1.2, -4.8],    look: [0, 1.15, 0], fov: 62 },
-    { name: 'Лево',  pos: [5.7, 1.75, -0.2], look: [0, 1.15, 0], fov: 62 }
+    { name: 'Перед', yaw: 0 },
+    { name: 'Право', yaw: -Math.PI / 2 },
+    { name: 'Зад',   yaw: Math.PI },
+    { name: 'Лево',  yaw: Math.PI / 2 }
   ],
+  rig: { distance: 5.4, height: 1.35, targetY: 1.15, fov: 62 },
+  pivot: null,
   viewIdx: 0, tool: 'foam', camaro: null, dirtSpots: [], sprayParticles: null, sprayActive: false,
   holdTimer: null, holdKey: null, holdPct: 0,
 
@@ -685,14 +753,17 @@ const Garage = {
 
     ThreeEngine.clearScene();
     ThreeEngine.mode = 'garage';
-    ThreeEngine.camera.fov = 62;
-    ThreeEngine.camera.updateProjectionMatrix();
     ThreeEngine.scene.background = new THREE.Color(0x0b0f19);
     ThreeEngine.scene.fog = new THREE.FogExp2(0x0b0f19, 0.025);
     ThreeEngine.scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 1.45));
     const spot = new THREE.PointLight(0x34d399, 3.0, 35);
     spot.position.set(0, 5.5, 2.5);
     ThreeEngine.scene.add(spot);
+
+    this.pivot = new THREE.Group();
+    this.pivot.position.set(0, 0, 0);
+    ThreeEngine.scene.add(this.pivot);
+    SceneEditor.register('garage_pivot', this.pivot);
 
     const fbCamaro = () => {
       const g = new THREE.Group();
@@ -728,15 +799,12 @@ const Garage = {
     this.sprayParticles.visible = false;
     ThreeEngine.scene.add(this.sprayParticles);
 
-    const v0 = this.views[this.viewIdx];
-    ThreeEngine.camera.position.set(v0.pos[0], v0.pos[1], v0.pos[2]);
-    ThreeEngine.camera.lookAt(v0.look[0], v0.look[1], v0.look[2]);
-
+    this.updateCameraRig(true);
     this.updateUI();
     App.goTo('garage-hud');
     SceneEditor.setButtonVisible(true);
 
-    Preloader.begin(2, () => this.say('Крути Камаро как хочешь — лимитов больше нет.'));
+    Preloader.begin(2, () => this.say('Ось готова — зуми колёсиком и крути как удобно.'));
 
     ThreeEngine.loadGLB(['garage.glb', 'Garage.glb'], () => new THREE.Group(), (m) => {
       m.position.set(0, 0.6, 0); m.rotation.y = 0; m.scale.setScalar(1.38);
@@ -747,13 +815,42 @@ const Garage = {
 
     ThreeEngine.loadGLB(['Camaro.glb', 'camaro.glb'], fbCamaro, (m) => {
       ThreeEngine.scene.remove(this.camaro);
-      // Стартуем крупно, но без авто-сжатия при перезагрузке
       m.scale.setScalar(2.4);
       this.camaro = m;
       ThreeEngine.scene.add(this.camaro);
       SceneEditor.register('camaro', this.camaro);
       Preloader.step('Камаро загружена');
     });
+  },
+
+  updateCameraRig(instant = false) {
+    if (!this.pivot) return;
+    const targetYaw = this.views[this.viewIdx].yaw;
+    if (instant) {
+      this.pivot.rotation.y = targetYaw;
+    } else {
+      let diff = targetYaw - this.pivot.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.pivot.rotation.y += diff * 0.14;
+    }
+
+    const desiredPos = new THREE.Vector3(0, this.rig.height, this.rig.distance);
+    desiredPos.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.pivot.rotation.y);
+    desiredPos.add(this.pivot.position);
+
+    if (ThreeEngine.camera.fov !== this.rig.fov) {
+      ThreeEngine.camera.fov = this.rig.fov;
+      ThreeEngine.camera.updateProjectionMatrix();
+    }
+
+    const k = instant ? 1 : 0.16;
+    ThreeEngine.camera.position.lerp(desiredPos, k);
+    ThreeEngine.camera.lookAt(
+      this.pivot.position.x,
+      this.pivot.position.y + this.rig.targetY,
+      this.pivot.position.z
+    );
   },
 
   prevView() { this.viewIdx = (this.viewIdx + 3) % 4; this.updateUI(); },
@@ -804,12 +901,7 @@ const Garage = {
   },
   update() {
     if (SceneEditor.open) return;
-    const v = this.views[this.viewIdx];
-    if (ThreeEngine.camera.fov !== v.fov) { ThreeEngine.camera.fov = v.fov; ThreeEngine.camera.updateProjectionMatrix(); }
-    ThreeEngine.camera.position.x += (v.pos[0] - ThreeEngine.camera.position.x) * 0.12;
-    ThreeEngine.camera.position.y += (v.pos[1] - ThreeEngine.camera.position.y) * 0.12;
-    ThreeEngine.camera.position.z += (v.pos[2] - ThreeEngine.camera.position.z) * 0.12;
-    ThreeEngine.camera.lookAt(v.look[0], v.look[1], v.look[2]);
+    this.updateCameraRig(false);
     if (this.sprayParticles) {
       this.sprayParticles.visible = this.sprayActive;
       if (this.sprayActive) {
