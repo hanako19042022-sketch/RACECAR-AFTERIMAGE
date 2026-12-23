@@ -1,4 +1,4 @@
-// --- ОБЩИЙ 3D-ДВИЖОК: ГОНКИ + ГАРАЖ + PRELOADER + РЕДАКТОР ---
+// --- ОБЩИЙ 3D-ДВИЖОК: ГОНКИ + ГАРАЖ + PRELOADER + РЕДАКТОР + ПАУЗА ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
 const ASSET_BASE = '';
@@ -25,7 +25,6 @@ function normalizeModelSize(obj, targetMaxDim) {
   const factor = targetMaxDim / maxDim;
   obj.scale.multiplyScalar(factor);
 
-  // Ставим низ модели ровно на y = 0
   const box2 = new THREE.Box3().setFromObject(obj);
   obj.position.y -= box2.min.y;
 }
@@ -84,15 +83,21 @@ const SceneEditor = {
   toggle() {
     this.open = !this.open;
     document.getElementById('scene-editor-panel').style.display = this.open ? 'block' : 'none';
-    if (this.open) this.refreshTargets();
+    if (this.open) {
+      if (ThreeEngine.mode === 'race' && Race.playing) Race.togglePause(true);
+      this.refreshTargets();
+    }
   },
   register(key, obj) {
     this.targets[key] = obj;
-    const ov = this.customOverrides[key];
-    if (ov && obj && obj.position) {
-      obj.position.set(ov.x ?? obj.position.x, ov.y ?? obj.position.y, ov.z ?? obj.position.z);
-      if (obj.rotation && ov.ry != null) obj.rotation.y = ov.ry;
-      if (obj.scale && ov.s != null) obj.scale.setScalar(ov.s);
+    // Не переносим override камеры из гонки в гараж
+    if (!(key === 'camera' && ThreeEngine.mode === 'garage')) {
+      const ov = this.customOverrides[key];
+      if (ov && obj && obj.position) {
+        obj.position.set(ov.x ?? obj.position.x, ov.y ?? obj.position.y, ov.z ?? obj.position.z);
+        if (obj.rotation && ov.ry != null) obj.rotation.y = ov.ry;
+        if (obj.scale && ov.s != null) obj.scale.setScalar(ov.s);
+      }
     }
     if (this.open) this.refreshTargets();
   },
@@ -247,7 +252,7 @@ const ThreeEngine = {
   drawFX() {
     const ctx = this.fxCtx, w = this.fxCanvas.width, h = this.fxCanvas.height;
     ctx.clearRect(0, 0, w, h);
-    if (this.mode !== 'race' || !Race.playing) return;
+    if (this.mode !== 'race' || !Race.playing || Race.paused) return;
     ctx.strokeStyle = 'rgba(255,255,255,0.28)';
     ctx.lineWidth = 2;
     this.speedLines.forEach(l => {
@@ -275,15 +280,23 @@ const ThreeEngine = {
 
 // --- РЕЖИМ ГОНОК ---
 const Race = {
-  playing: false, type: 'puzzles', biome: 'night',
+  playing: false, paused: false, type: 'puzzles', biome: 'night',
   lanes: [-4.2, 0, 4.2], lane: 1,
   player: null, rival: null, speed: 0.85,
   roadTex: null, props: [], items: [],
   puzzles: 0, target: 5, hp: 3, timeLeft: 35, chaseDist: 35,
   spawnTimer: 0, timerInt: null, onEnd: null, puzzleTex: null,
 
+  togglePause(forceState = null) {
+    if (!this.playing) return;
+    this.paused = forceState !== null ? forceState : !this.paused;
+    const btn = document.getElementById('btn-pause-race');
+    if (btn) btn.textContent = this.paused ? '▶ Продолжить' : '⏸ Пауза';
+  },
+
   start({ type = 'puzzles', biome = 'night', onEnd = null } = {}) {
     this.playing = false;
+    this.paused = false;
     clearInterval(this.timerInt);
     this.type = type; this.biome = biome; this.onEnd = onEnd;
     this.puzzles = 0; this.target = type === 'puzzles' ? 5 : 1;
@@ -304,7 +317,6 @@ const Race = {
     dir.position.set(8, 16, 12);
     ThreeEngine.scene.add(dir);
 
-    // Дорога
     const c = document.createElement('canvas'); c.width = 512; c.height = 512;
     const g = c.getContext('2d');
     g.fillStyle = '#111827'; g.fillRect(0, 0, 512, 512);
@@ -336,32 +348,31 @@ const Race = {
 
     App.goTo('race-hud');
     SceneEditor.setButtonVisible(true);
+    const pauseBtn = document.getElementById('btn-pause-race');
+    if (pauseBtn) { pauseBtn.style.display = 'inline-block'; pauseBtn.textContent = '⏸ Пауза'; }
 
     const totalSteps = 2 + (type === 'chase' ? 1 : 0) + 2;
     Preloader.begin(totalSteps, () => {
       this.playing = true;
       this.showRadio(type === 'puzzles' ? 'Собирай пазлы. Трек готов!' : 'Жми «Удар Крюгера» (ПРОБЕЛ)!', type === 'chase');
       this.timerInt = setInterval(() => {
-        if (!this.playing) return;
+        if (!this.playing || this.paused) return;
         this.timeLeft--;
         document.getElementById('race-time').textContent = String(this.timeLeft);
         if (this.timeLeft <= 0) this.finish(this.type === 'puzzles' ? this.puzzles >= this.target : this.chaseDist >= 100);
       }, 1000);
     });
 
-    // Фон
     loadTextureSmart(
       biome === 'forest' ? ['Forest_racing_bg.JPEG', 'Forest_racing_bg.jpeg'] : ['Night_racing_bg.JPEG', 'Night_racing_bg.jpeg'],
       (tex) => { ThreeEngine.scene.background = tex; Preloader.step('Фон загружен'); },
       () => { ThreeEngine.scene.background = new THREE.Color(fogColor); Preloader.step('Фон (запасной)'); }
     );
 
-    // Кэш текстуры пазла (без спама 404)
     loadTextureSmart(['Puzzle_asset.PNG', 'Puzzle_asset.png'], (tex) => {
       this.puzzleTex = tex; Preloader.step('Пазл загружен');
     }, () => Preloader.step('Пазл (заглушка)'));
 
-    // Зелёнка (Aston Martin)
     ThreeEngine.loadGLB(['Aston_martin.glb', 'aston_martin.glb'], () => fallbackCar(0x10b981), (m) => {
       ThreeEngine.scene.remove(this.player);
       m.rotation.y = Math.PI;
@@ -371,7 +382,6 @@ const Race = {
       Preloader.step('Aston Martin готов');
     }, 4.3);
 
-    // Соперник
     if (type === 'chase') {
       this.rival = fallbackCar(0xe11d48);
       this.rival.position.set(0, 0, -14);
@@ -387,7 +397,6 @@ const Race = {
       }, 4.3);
     }
 
-    // Декорации по бокам (шире и ниже, чтобы не лезли в камеру)
     const propPath = biome === 'forest' ? ['tree1.glb', 'Tree2.glb'] : ['streetlight.glb'];
     ThreeEngine.loadGLB(propPath, () => new THREE.Mesh(new THREE.BoxGeometry(1, 4, 1), new THREE.MeshStandardMaterial({ color: 0x065f46 })), (proto) => {
       normalizeModelSize(proto, biome === 'forest' ? 11 : 8);
@@ -417,7 +426,7 @@ const Race = {
   },
 
   krugerStrike() {
-    if (!this.playing || this.type !== 'chase') return;
+    if (!this.playing || this.paused || this.type !== 'chase') return;
     ThreeEngine.shake = 0.65;
     this.chaseDist = Math.min(100, this.chaseDist + 24);
     document.getElementById('chase-progress').style.width = this.chaseDist + '%';
@@ -440,7 +449,7 @@ const Race = {
   },
 
   update() {
-    if (!this.playing) return;
+    if (!this.playing || this.paused) return;
     if (this.roadTex) this.roadTex.offset.y -= 0.045;
 
     const tx = this.lanes[this.lane];
@@ -485,8 +494,11 @@ const Race = {
 
   finish(win, usedKruger = false) {
     this.playing = false;
+    this.paused = false;
     clearInterval(this.timerInt);
     SceneEditor.setButtonVisible(false);
+    const pauseBtn = document.getElementById('btn-pause-race');
+    if (pauseBtn) pauseBtn.style.display = 'none';
     if (this.onEnd) this.onEnd({ win, puzzles: this.puzzles, target: this.target, usedKruger, type: this.type });
   }
 };
@@ -494,15 +506,19 @@ const Race = {
 // --- 3D-ГАРАЖ ---
 const Garage = {
   views: [
-    { name: 'Перед', pos: [0, 2.1, 6.2], look: [0, 0.9, 0] },
-    { name: 'Право', pos: [6.2, 2.1, 0], look: [0, 0.9, 0] },
-    { name: 'Зад',   pos: [0, 2.1, -6.2], look: [0, 0.9, 0] },
-    { name: 'Лево',  pos: [-6.2, 2.1, 0], look: [0, 0.9, 0] }
+    { name: 'Перед', pos: [0, 2.0, 4.5], look: [0, 0.9, 0] },
+    { name: 'Право', pos: [4.5, 2.0, 0], look: [0, 0.9, 0] },
+    { name: 'Зад',   pos: [0, 2.0, -4.5], look: [0, 0.9, 0] },
+    { name: 'Лево',  pos: [-4.5, 2.0, 0], look: [0, 0.9, 0] }
   ],
   viewIdx: 0, tool: 'foam', camaro: null, dirtSpots: [], sprayParticles: null, sprayActive: false,
   holdTimer: null, holdKey: null, holdPct: 0,
 
   open() {
+    delete SceneEditor.customOverrides.camera;
+    const pauseBtn = document.getElementById('btn-pause-race');
+    if (pauseBtn) pauseBtn.style.display = 'none';
+
     ThreeEngine.clearScene();
     ThreeEngine.mode = 'garage';
     ThreeEngine.scene.background = new THREE.Color(0x0b0f19);
@@ -524,6 +540,7 @@ const Garage = {
     this.camaro = fbCamaro();
     ThreeEngine.scene.add(this.camaro);
     SceneEditor.register('camaro', this.camaro);
+    SceneEditor.register('camera', ThreeEngine.camera);
 
     this.dirtSpots = [];
     const dirtPools = [['Dirt1.PNG', 'Dirt1.png'], ['Dirt2.PNG', 'Dirt2.png'], ['Dirt3.PNG', 'Dirt3.png']];
@@ -558,6 +575,32 @@ const Garage = {
     ThreeEngine.loadGLB(['garage.glb', 'Garage.glb'], () => new THREE.Group(), (m) => {
       ThreeEngine.scene.add(m);
       SceneEditor.register('garage_room', m);
+
+      const box = new THREE.Box3().setFromObject(m);
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+
+      if (this.camaro) {
+        this.camaro.position.set(center.x, box.min.y, center.z);
+      }
+
+      const r = Math.max(2.6, Math.min(size.x, size.z) * 0.28);
+      const eyeY = box.min.y + Math.max(1.4, size.y * 0.22);
+      const lookY = box.min.y + 0.9;
+
+      this.views = [
+        { name: 'Перед', pos: [center.x, eyeY, center.z + r], look: [center.x, lookY, center.z] },
+        { name: 'Право', pos: [center.x + r, eyeY, center.z], look: [center.x, lookY, center.z] },
+        { name: 'Зад',   pos: [center.x, eyeY, center.z - r], look: [center.x, lookY, center.z] },
+        { name: 'Лево',  pos: [center.x - r, eyeY, center.z], look: [center.x, lookY, center.z] }
+      ];
+
+      const v0 = this.views[this.viewIdx];
+      ThreeEngine.camera.position.set(v0.pos[0], v0.pos[1], v0.pos[2]);
+      ThreeEngine.camera.lookAt(v0.look[0], v0.look[1], v0.look[2]);
+
       Preloader.step('Гараж загружен');
     });
 
@@ -617,7 +660,7 @@ const Garage = {
     document.getElementById('chk-tires').textContent = String(App.state.checks.tires);
   },
   update() {
-    if (SceneEditor.open) return; // Пока крутишь редактор — камера не перетягивает ракурс обратно
+    if (SceneEditor.open) return;
     const v = this.views[this.viewIdx];
     ThreeEngine.camera.position.x += (v.pos[0] - ThreeEngine.camera.position.x) * 0.1;
     ThreeEngine.camera.position.y += (v.pos[1] - ThreeEngine.camera.position.y) * 0.1;
