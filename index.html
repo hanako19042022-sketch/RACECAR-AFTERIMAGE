@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>RACECAR: AFTERIMAGE</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- Three.js + GLTFLoader для твоих .glb моделей -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+</head>
+<body>
+
+  <!-- ОБЩИЙ 3D-ХОЛСТ (работает и для гонок, и для гаража) -->
+  <canvas id="three-canvas"></canvas>
+  <!-- 2D-слой для аниме-полосок скорости и эффектов -->
+  <canvas id="fx-canvas"></canvas>
+
+  <!-- 1. ГЛАВНОЕ МЕНЮ -->
+  <section id="screen-menu" class="screen active">
+    <div class="menu-card">
+      <div class="badge">TDS · INTERACTIVE STORY</div>
+      <h1 class="title">RACECAR: AFTERIMAGE</h1>
+      <p class="subtitle">Ночная трасса, осколки чужой памяти и машина, которая помнит слишком много.</p>
+      <div class="menu-buttons">
+        <button id="btn-continue" class="btn btn-primary" style="display:none;">Продолжить</button>
+        <button id="btn-new-game" class="btn btn-primary">Новая игра</button>
+        <button id="btn-open-garage" class="btn btn-secondary">Гараж (Камаро)</button>
+        <button id="btn-quick-race" class="btn btn-secondary">Тест гонки (Пазлы)</button>
+        <button id="btn-quick-chase" class="btn btn-danger">Тест погони (Крюгер)</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. ВИЗУАЛЬНАЯ НОВЕЛЛА -->
+  <section id="screen-vn" class="screen">
+    <div id="vn-bg"></div>
+    <div class="vn-top-bar">
+      <div class="stat-pill">Честность: <b id="vn-honesty">50</b>%</div>
+      <div class="stat-pill">Сближение: <b id="vn-bond">50</b>%</div>
+      <div class="stat-pill">Уход: <b id="vn-care">50</b>%</div>
+      <button class="btn-mini" onclick="App.goTo('menu')">Меню</button>
+    </div>
+
+    <div class="vn-sprites">
+      <img id="sprite-left" class="sprite" alt="" />
+      <img id="sprite-center" class="sprite" alt="" />
+      <img id="sprite-right" class="sprite" alt="" />
+    </div>
+
+    <div class="vn-dialog-box" id="vn-dialog-click">
+      <div class="vn-speaker" id="vn-speaker"></div>
+      <div class="vn-text" id="vn-text"></div>
+      <div class="vn-choices" id="vn-choices"></div>
+      <div class="vn-next-hint" id="vn-next-hint">Нажми, чтобы продолжить ▸</div>
+    </div>
+  </section>
+
+  <!-- 3. HUD ДЛЯ 3D-ГОНОК И ПОГОНИ -->
+  <section id="screen-race-hud" class="screen overlay-hud">
+    <div class="race-top">
+      <div class="hud-pill" id="race-mode-label">Режим: Сбор пазлов</div>
+      <div class="hud-pill">
+        <span class="gold">✦</span> <b id="race-puzzles">0</b>/<b id="race-target">5</b>
+        <span style="margin:0 8px;">|</span>
+        <span class="emerald">HP</span> <b id="race-hp">3</b>/3
+        <span style="margin:0 8px;">|</span>
+        <b id="race-time">30</b>с
+      </div>
+    </div>
+
+    <!-- Прогресс погони (только для режима Крюгера) -->
+    <div id="chase-bar-wrap" class="chase-wrap" style="display:none;">
+      <span>Дистанция до соперника</span>
+      <div class="progress-bg"><div id="chase-progress" class="progress-fill"></div></div>
+      <button id="btn-kruger" class="btn btn-danger btn-sm">Удар «Крюгера» (ПРОБЕЛ)</button>
+    </div>
+
+    <!-- Рация Лиана (туториал + помехи) -->
+    <div id="radio-box" class="radio-box" style="display:none;">
+      <div class="radio-head">
+        <span class="radio-dot"></span>
+        <b id="radio-sender">РАЦИЯ · ЛИАН</b>
+      </div>
+      <div id="radio-text" class="radio-text"></div>
+    </div>
+
+    <div class="race-hint">← / → или A / D (на телефоне — тап слева / справа)</div>
+  </section>
+
+  <!-- 4. HUD ДЛЯ 3D-ГАРАЖА (УХОД ЗА КАМАРО) -->
+  <section id="screen-garage-hud" class="screen overlay-hud">
+    <div class="garage-top">
+      <div class="hud-pill">Камаро · Чистота: <b id="garage-clean">100</b>% (<span id="garage-side-name">Перед</span>)</div>
+      <div class="hud-pill">Уход: <b id="garage-care">50</b>%</div>
+      <button class="btn-mini" onclick="App.goTo('menu')">Выйти</button>
+    </div>
+
+    <!-- Переключатели 4 фиксированных камер -->
+    <button class="cam-arrow cam-left" onclick="Garage.prevView()">◀</button>
+    <button class="cam-arrow cam-right" onclick="Garage.nextView()">▶</button>
+
+    <!-- Реплики Джисона в гараже -->
+    <div id="garage-quote" class="garage-quote"></div>
+
+    <!-- Нижняя панель: инструменты мойки + кнопки-проверки + приколы -->
+    <div class="garage-bottom">
+      <div class="tool-row">
+        <button class="tool-btn active" data-tool="foam" onclick="Garage.setTool('foam')">🫧 Губка (Пена)</button>
+        <button class="tool-btn" data-tool="water" onclick="Garage.setTool('water')">🚿 Лейка (Смыть)</button>
+        <button class="tool-btn" data-tool="wipe" onclick="Garage.setTool('wipe')">✨ Тряпка (Блеск)</button>
+      </div>
+      <div class="checks-row">
+        <button class="check-btn" onpointerdown="Garage.startHold('oil')" onpointerup="Garage.stopHold()" onpointerleave="Garage.stopHold()">
+          Масло: <b id="chk-oil">80</b>%
+        </button>
+        <button class="check-btn" onpointerdown="Garage.startHold('brakes')" onpointerup="Garage.stopHold()" onpointerleave="Garage.stopHold()">
+          Тормоза: <b id="chk-brakes">75</b>%
+        </button>
+        <button class="check-btn" onpointerdown="Garage.startHold('tires')" onpointerup="Garage.stopHold()" onpointerleave="Garage.stopHold()">
+          Шины: <b id="chk-tires">90</b>%
+        </button>
+        <button class="check-btn fun-btn" onclick="Garage.funAction('dust')">💨 Сдуть пылинки</button>
+        <button class="check-btn fun-btn" onclick="Garage.funAction('pet')">🫶 Погладить</button>
+        <button class="check-btn fun-btn" onclick="Garage.funAction('talk')">💬 Поговорить</button>
+      </div>
+      <div class="hold-progress-wrap"><div id="hold-progress-bar"></div></div>
+    </div>
+  </section>
+
+  <!-- 5. ЭКРАН РЕЗУЛЬТАТА ГОНКИ (Показать / Скрыть) -->
+  <section id="screen-race-result" class="screen">
+    <div class="menu-card">
+      <h2 id="res-title">Заезд окончен</h2>
+      <p id="res-desc"></p>
+      <div id="res-puzzle-status" class="puzzle-status"></div>
+      <div id="res-choices" class="menu-buttons"></div>
+    </div>
+  </section>
+
+  <!-- 6. ОКОШКО КОММЕНТАРИЯ АВТОРУ (после главы) -->
+  <section id="screen-feedback" class="screen">
+    <div class="menu-card">
+      <h2>Конец главы</h2>
+      <p>Что думаешь об этом выборе? Напиши пару слов автору — это улетит прямо в её таблицу:</p>
+      <textarea id="feedback-input" rows="4" placeholder="Твои мысли, эмоции или теории..."></textarea>
+      <div class="menu-buttons">
+        <button class="btn btn-primary" onclick="App.sendFeedback()">Отправить</button>
+        <button class="btn btn-secondary" onclick="App.goTo('menu')">Пропустить</button>
+      </div>
+      <div id="feedback-status" class="subtitle" style="margin-top:8px;"></div>
+    </div>
+  </section>
+
+  <script src="race3d.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
