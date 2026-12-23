@@ -1,11 +1,36 @@
 const STORAGE_KEY = 'racecar_afterimage_save_v1';
 const FEEDBACK_URL = ''; // Сюда вставишь ссылку на Web App из Google Apps Script
 
+function spriteUrl(name) {
+  return encodeURIComponent(name);
+}
+
+function setSpriteWithFallback(img, candidates) {
+  const list = Array.isArray(candidates) ? candidates : [candidates];
+  let idx = 0;
+
+  const tryNext = () => {
+    if (idx >= list.length) {
+      img.classList.remove('visible');
+      img.removeAttribute('src');
+      return;
+    }
+    const current = list[idx++];
+    img.onerror = () => tryNext();
+    img.onload = () => { img.onerror = null; img.classList.add('visible'); };
+    img.src = spriteUrl(current);
+  };
+  tryNext();
+}
+
 const STORY = [
-  { speaker: 'Рассказчик', text: 'Ночной тест-драйв. Мокрый асфальт и свет фар в тумане.', bg: 'assets/Night_racing_bg.JPEG' },
-  { speaker: 'Минхо', sprite: { right: 'assets/Minho_smirk.PNG' }, text: '«Джисон, ты отстаёшь. Боишься мокрого поворота?»' },
-  { speaker: 'Джисон', sprite: { left: 'assets/Jisung_determined_grin.PNG' }, text: '«Мечтай, чемпион. Просто любуюсь твоим задом.»' },
-  { speaker: 'Лиан', sprite: { right: 'assets/Lian_smile.PNG' }, text: '«Сначала проверим связь. Готов собрать осколки памяти на трассе?»',
+  { speaker: 'Рассказчик', text: 'Ночной тест-драйв. Мокрый асфальт и свет фар в тумане.', bg: ['Night_racing_bg.JPEG', 'Night_racing_bg.jpeg', 'Night_racing_bg.jpg'] },
+  { speaker: 'Минхо', sprite: { right: ['Minho_smirk.PNG', 'Minho_smirk.png'] }, text: '«Джисон, ты отстаёшь. Боишься мокрого поворота?»' },
+  { speaker: 'Джисон', sprite: { left: ['Jisung_determined_grin.PNG', 'Jisung_determined_grin.png'] }, text: '«Мечтай, чемпион. Просто любуюсь твоим задом.»' },
+  {
+    speaker: 'Лиан',
+    sprite: { right: ['Lian_smile.PNG', 'Lian_smile.png'] },
+    text: '«Сначала проверим связь. Готов собрать осколки памяти на трассе?»',
     choices: [
       { label: 'Выехать на ночную трассу (Сбор пазлов)', action: () => App.startStoryRace('puzzles', 'night') },
       { label: 'Сначала заглянуть к Камаро в гараж', action: () => Garage.open() }
@@ -16,7 +41,7 @@ const STORY = [
 const App = {
   state: {
     honesty: 50, bond: 50, care: 50,
-    dirt: [65, 55, 50, 60], // перед, право, зад, лево
+    dirt: [65, 55, 50, 60],
     checks: { oil: 80, brakes: 75, tires: 90 },
     lastSeen: Date.now(),
     sceneIdx: 0
@@ -43,7 +68,6 @@ const App = {
       }
     };
 
-    // Управление гонкой
     window.addEventListener('keydown', (e) => {
       if (!Race.playing) return;
       if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') Race.lane = Math.max(0, Race.lane - 1);
@@ -52,7 +76,6 @@ const App = {
     });
     document.getElementById('btn-kruger').onclick = () => Race.krugerStrike();
 
-    // Тапы по экрану (гонка + мойка в гараже)
     document.getElementById('three-canvas').addEventListener('pointerdown', (e) => {
       if (ThreeEngine.mode === 'race' && Race.playing) {
         if (e.clientX < window.innerWidth / 2) Race.lane = Math.max(0, Race.lane - 1);
@@ -75,7 +98,21 @@ const App = {
     document.getElementById('vn-honesty').textContent = String(this.state.honesty);
     document.getElementById('vn-bond').textContent = String(this.state.bond);
     document.getElementById('vn-care').textContent = String(this.state.care);
-    if (s.bg) document.getElementById('vn-bg').style.backgroundImage = `url('${s.bg}')`;
+
+    if (s.bg) {
+      const bgList = Array.isArray(s.bg) ? s.bg : [s.bg];
+      const bgEl = document.getElementById('vn-bg');
+      let bi = 0;
+      const tryBg = () => {
+        if (bi >= bgList.length) return;
+        const url = spriteUrl(bgList[bi++]);
+        const probe = new Image();
+        probe.onload = () => { bgEl.style.backgroundImage = `url('${url}')`; };
+        probe.onerror = tryBg;
+        probe.src = url;
+      };
+      tryBg();
+    }
 
     document.getElementById('vn-speaker').textContent = s.speaker;
     document.getElementById('vn-text').textContent = s.text;
@@ -83,8 +120,8 @@ const App = {
     ['left', 'center', 'right'].forEach(side => {
       const img = document.getElementById('sprite-' + side);
       const src = s.sprite && s.sprite[side];
-      if (src) { img.src = src; img.classList.add('visible'); }
-      else img.classList.remove('visible');
+      if (src) setSpriteWithFallback(img, src);
+      else { img.classList.remove('visible'); img.removeAttribute('src'); }
     });
 
     const ch = document.getElementById('vn-choices');
@@ -152,7 +189,6 @@ const App = {
       if (!raw) return;
       const saved = JSON.parse(raw);
       Object.assign(this.state, saved);
-      // Офлайн-пыль (медленно, с потолком 70%)
       const minsAway = Math.min(120, Math.floor((Date.now() - (saved.lastSeen || Date.now())) / 60000));
       const dustGain = Math.floor(minsAway * 0.25);
       this.state.dirt = this.state.dirt.map(v => Math.min(70, v + dustGain));
