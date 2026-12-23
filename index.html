@@ -23,10 +23,15 @@
     <button id="btn-force-start" class="btn btn-secondary btn-sm" style="display:none;">Запустить принудительно</button>
   </div>
 
-  <!-- КНОПКА ОТКРЫТИЯ РЕДАКТОРА 3D (в гонке и гараже) -->
-  <button id="btn-toggle-editor" onclick="SceneEditor.toggle()" style="display:none;position:fixed;top:54px;right:14px;z-index:40;padding:7px 12px;border-radius:10px;border:1px solid rgba(251,191,36,0.6);background:rgba(10,14,24,0.9);color:#fde68a;font-size:12px;font-weight:700;cursor:pointer;">
-    🛠 Редактор 3D
-  </button>
+  <!-- КНОПКИ ПАУЗЫ И РЕДАКТОРА 3D -->
+  <div style="position:fixed;top:54px;right:14px;z-index:40;display:flex;gap:6px;">
+    <button id="btn-pause-race" onclick="Race.togglePause()" style="display:none;padding:7px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.65);background:rgba(10,14,24,0.92);color:#bae6fd;font-size:12px;font-weight:700;cursor:pointer;">
+      ⏸ Пауза
+    </button>
+    <button id="btn-toggle-editor" onclick="SceneEditor.toggle()" style="display:none;padding:7px 12px;border-radius:10px;border:1px solid rgba(251,191,36,0.6);background:rgba(10,14,24,0.9);color:#fde68a;font-size:12px;font-weight:700;cursor:pointer;">
+      🛠 Редактор 3D
+    </button>
+  </div>
 
   <!-- ПАНЕЛЬ РЕДАКТОРА РАСПОЛОЖЕНИЯ И РАЗМЕРОВ -->
   <div id="scene-editor-panel" style="display:none;position:fixed;top:92px;right:14px;z-index:45;width:min(92vw,310px);max-height:74vh;overflow:auto;background:rgba(8,12,22,0.95);border:1px solid rgba(52,211,153,0.55);border-radius:14px;padding:12px;color:#f1f5f9;font-size:12px;box-shadow:0 16px 40px rgba(0,0,0,0.75);">
@@ -99,7 +104,7 @@
         <span style="margin:0 8px;">|</span>
         <span class="emerald">HP</span> <b id="race-hp">3</b>/3
         <span style="margin:0 8px;">|</span>
-        <b id="race-time">30</b>с
+        <b id="race-time">35</b>с
       </div>
     </div>
     <div id="chase-bar-wrap" class="chase-wrap" style="display:none;">
