@@ -13,7 +13,7 @@
   <canvas id="three-canvas"></canvas>
   <canvas id="fx-canvas"></canvas>
 
-  <!-- ЭКРАН ЗАГРУЗКИ (блокирует старт гонки/таймера до готовности ассетов) -->
+  <!-- ЭКРАН ЗАГРУЗКИ -->
   <div id="loading-overlay" style="display:none;position:fixed;inset:0;z-index:50;background:rgba(5,7,14,0.92);backdrop-filter:blur(8px);align-items:center;justify-content:center;flex-direction:column;gap:14px;color:#f1f5f9;">
     <div style="font-size:18px;font-weight:800;letter-spacing:1px;color:#34d399;">ЗАГРУЗКА 3D-СЦЕНЫ...</div>
     <div id="loading-status" style="font-size:13px;color:#94a3b8;">Готовим модели и текстуры</div>
@@ -23,38 +23,40 @@
     <button id="btn-force-start" class="btn btn-secondary btn-sm" style="display:none;">Запустить принудительно</button>
   </div>
 
-  <!-- КНОПКИ ПАУЗЫ И РЕДАКТОРА 3D -->
+  <!-- КНОПКИ ПАУЗЫ И КОНСТРУКТОРА -->
   <div style="position:fixed;top:54px;right:14px;z-index:40;display:flex;gap:6px;">
     <button id="btn-pause-race" onclick="Race.togglePause()" style="display:none;padding:7px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.65);background:rgba(10,14,24,0.92);color:#bae6fd;font-size:12px;font-weight:700;cursor:pointer;">
       ⏸ Пауза
     </button>
     <button id="btn-toggle-editor" onclick="SceneEditor.toggle()" style="display:none;padding:7px 12px;border-radius:10px;border:1px solid rgba(251,191,36,0.6);background:rgba(10,14,24,0.9);color:#fde68a;font-size:12px;font-weight:700;cursor:pointer;">
-      🛠 Редактор 3D
+      🛠 Конструктор 3D
     </button>
   </div>
 
-  <!-- ПАНЕЛЬ РЕДАКТОРА РАСПОЛОЖЕНИЯ И РАЗМЕРОВ -->
-  <div id="scene-editor-panel" style="display:none;position:fixed;top:92px;right:14px;z-index:45;width:min(92vw,310px);max-height:74vh;overflow:auto;background:rgba(8,12,22,0.95);border:1px solid rgba(52,211,153,0.55);border-radius:14px;padding:12px;color:#f1f5f9;font-size:12px;box-shadow:0 16px 40px rgba(0,0,0,0.75);">
+  <!-- ПАНЕЛЬ КОНСТРУКТОРА (БЕЗ ЛИМИТОВ + РУЧНОЙ ВВОД) -->
+  <div id="scene-editor-panel" style="display:none;position:fixed;top:92px;right:14px;z-index:45;width:min(94vw,340px);max-height:78vh;overflow:auto;background:rgba(8,12,22,0.96);border:1px solid rgba(52,211,153,0.6);border-radius:14px;padding:12px;color:#f1f5f9;font-size:12px;box-shadow:0 16px 40px rgba(0,0,0,0.8);">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-      <b style="color:#34d399;">Редактор объектов</b>
+      <b style="color:#34d399;">Конструктор сцен</b>
       <button onclick="SceneEditor.toggle()" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px;">✕</button>
     </div>
 
-    <label style="display:block;color:#94a3b8;margin-bottom:4px;">Объект:</label>
+    <label style="display:block;color:#94a3b8;margin-bottom:4px;">Отдельный слой / объект:</label>
     <select id="ed-target" onchange="SceneEditor.syncFromTarget()" style="width:100%;padding:6px;border-radius:8px;background:#0f172a;color:#fff;border:1px solid #334155;margin-bottom:8px;"></select>
 
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
-      <button class="btn-mini" onclick="SceneEditor.autoFitCar()">🚗 Авто-размер авто</button>
-      <button class="btn-mini" onclick="SceneEditor.centerObject()">🎯 В центр</button>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;margin-bottom:8px;">
+      <button class="btn-mini" onclick="SceneEditor.rotate90()">↻ +90°</button>
+      <button class="btn-mini" onclick="SceneEditor.scaleMul(1.5)">🔍 ×1.5</button>
+      <button class="btn-mini" onclick="SceneEditor.centerObject()">🎯 В 0</button>
     </div>
 
-    <div id="ed-sliders" style="display:flex;flex-direction:column;gap:6px;"></div>
+    <div id="ed-sliders" style="display:flex;flex-direction:column;gap:7px;"></div>
 
     <div style="display:flex;gap:6px;margin-top:10px;">
-      <button class="btn btn-primary btn-sm" style="flex:1;" onclick="SceneEditor.copyJSON()">📋 Копировать JSON</button>
-      <button class="btn btn-secondary btn-sm" onclick="SceneEditor.resetCurrent()">Сброс</button>
+      <button class="btn btn-primary btn-sm" style="flex:1;" onclick="SceneEditor.copyJSON()">📋 JSON</button>
+      <button class="btn btn-secondary btn-sm" onclick="SceneEditor.resetCurrent()">Сброс слоя</button>
+      <button class="btn btn-danger btn-sm" onclick="SceneEditor.resetAll()">Сброс всё</button>
     </div>
-    <textarea id="ed-json-out" rows="4" readonly style="margin-top:8px;font-size:10.5px;display:none;"></textarea>
+    <textarea id="ed-json-out" rows="5" readonly style="margin-top:8px;font-size:10.5px;display:none;"></textarea>
   </div>
 
   <!-- 1. ГЛАВНОЕ МЕНЮ -->
@@ -104,7 +106,7 @@
         <span style="margin:0 8px;">|</span>
         <span class="emerald">HP</span> <b id="race-hp">3</b>/3
         <span style="margin:0 8px;">|</span>
-        <b id="race-time">35</b>с
+        <b id="race-time">40</b>с
       </div>
     </div>
     <div id="chase-bar-wrap" class="chase-wrap" style="display:none;">
