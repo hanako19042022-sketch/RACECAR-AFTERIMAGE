@@ -1,6 +1,32 @@
-// --- ОБЩИЙ 3D-ДВИЖОК: ГОНКИ + ГАРАЖ ---
+// --- ОБЩИЙ 3D-ДВИЖОК: ГОНКИ + ГАРАЖ (пути от корня репозитория) ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
+
+const ASSET_BASE = '';
+
+function assetUrl(name) {
+  return `${ASSET_BASE}${encodeURIComponent(name)}`;
+}
+
+function loadTextureSmart(candidates, onLoad, onError) {
+  const list = Array.isArray(candidates) ? candidates : [candidates];
+  let idx = 0;
+
+  const tryNext = () => {
+    if (idx >= list.length) {
+      if (onError) onError();
+      return;
+    }
+    const name = list[idx++];
+    texLoader.load(
+      assetUrl(name),
+      (tex) => onLoad(tex, name),
+      undefined,
+      () => tryNext()
+    );
+  };
+  tryNext();
+}
 
 const ThreeEngine = {
   scene: null, camera: null, renderer: null,
@@ -61,7 +87,6 @@ const ThreeEngine = {
     ctx.clearRect(0, 0, w, h);
     if (this.mode !== 'race' || !Race.playing) return;
 
-    // Аниме-полоски ветра по краям экрана
     ctx.strokeStyle = 'rgba(255,255,255,0.28)';
     ctx.lineWidth = 2;
     this.speedLines.forEach(l => {
@@ -75,13 +100,24 @@ const ThreeEngine = {
     });
   },
 
-  loadGLB(path, fallbackMesh, onLoad) {
-    loader.load(
-      path,
-      (gltf) => onLoad(gltf.scene),
-      undefined,
-      () => onLoad(fallbackMesh())
-    );
+  loadGLB(candidates, fallbackMesh, onLoad) {
+    const list = Array.isArray(candidates) ? candidates : [candidates];
+    let idx = 0;
+
+    const tryNext = () => {
+      if (idx >= list.length) {
+        onLoad(fallbackMesh());
+        return;
+      }
+      const name = list[idx++];
+      loader.load(
+        assetUrl(name),
+        (gltf) => onLoad(gltf.scene),
+        undefined,
+        () => tryNext()
+      );
+    };
+    tryNext();
   }
 };
 
@@ -116,19 +152,22 @@ const Race = {
     const fogColor = biome === 'forest' ? 0x0b1a1c : 0x060914;
     ThreeEngine.scene.fog = new THREE.FogExp2(fogColor, 0.018);
 
-    // Фон горизонта (твои картинки)
-    const bgPath = biome === 'forest' ? 'assets/Forest_racing_bg.JPEG' : 'assets/Night_racing_bg.JPEG';
-    texLoader.load(bgPath, (tex) => { ThreeEngine.scene.background = tex; }, undefined, () => {
-      ThreeEngine.scene.background = new THREE.Color(fogColor);
-    });
+    const bgCandidates = biome === 'forest'
+      ? ['Forest_racing_bg.JPEG', 'Forest_racing_bg.jpeg', 'Forest_racing_bg.jpg']
+      : ['Night_racing_bg.JPEG', 'Night_racing_bg.jpeg', 'Night_racing_bg.jpg'];
 
-    // Свет
+    loadTextureSmart(
+      bgCandidates,
+      (tex) => { ThreeEngine.scene.background = tex; },
+      () => { ThreeEngine.scene.background = new THREE.Color(fogColor); }
+    );
+
     ThreeEngine.scene.add(new THREE.AmbientLight(0xa5b4fc, 0.85));
     const dir = new THREE.DirectionalLight(biome === 'forest' ? 0x6ee7b7 : 0x34d399, 1.2);
     dir.position.set(6, 14, 10);
     ThreeEngine.scene.add(dir);
 
-    // Бесконечная дорога с процедурной текстурой асфальта и разметки
+    // Бесконечная дорога
     const c = document.createElement('canvas');
     c.width = 512; c.height = 512;
     const g = c.getContext('2d');
@@ -161,7 +200,7 @@ const Race = {
     };
     this.player = fallbackCar(0x059669);
     ThreeEngine.scene.add(this.player);
-    ThreeEngine.loadGLB('assets/Aston_martin.glb', () => fallbackCar(0x059669), (m) => {
+    ThreeEngine.loadGLB(['Aston_martin.glb', 'aston_martin.glb'], () => fallbackCar(0x059669), (m) => {
       ThreeEngine.scene.remove(this.player);
       m.scale.set(1.2, 1.2, 1.2);
       m.rotation.y = Math.PI;
@@ -169,12 +208,12 @@ const Race = {
       ThreeEngine.scene.add(this.player);
     });
 
-    // Соперник для режима «Погоня / Крюгер»
+    // Соперник для погони
     if (type === 'chase') {
       this.rival = fallbackCar(0xe11d48);
       this.rival.position.set(0, 0, -14);
       ThreeEngine.scene.add(this.rival);
-      ThreeEngine.loadGLB('assets/Car1.glb', () => fallbackCar(0xe11d48), (m) => {
+      ThreeEngine.loadGLB(['Car1.glb', 'car1.glb', 'Car2.glb'], () => fallbackCar(0xe11d48), (m) => {
         ThreeEngine.scene.remove(this.rival);
         m.scale.set(1.15, 1.15, 1.15);
         m.rotation.y = Math.PI;
@@ -184,10 +223,10 @@ const Race = {
       });
     }
 
-    // Декорации по бокам (клонируемые пропсы)
+    // Декорации по бокам
     const sideModels = biome === 'forest'
-      ? ['assets/tree1.glb', 'assets/Tree2.glb']
-      : ['assets/streetlight.glb', 'assets/Stadium_seating.glb'];
+      ? [['tree1.glb', 'Tree1.glb'], ['Tree2.glb', 'tree2.glb']]
+      : [['streetlight.glb', 'Streetlight.glb'], ['Stadium_seating.glb', 'stadium_seating.glb']];
     for (let i = 0; i < 14; i++) {
       [-9.5, 9.5].forEach(sideX => {
         const fb = () => new THREE.Mesh(
@@ -198,15 +237,13 @@ const Race = {
         obj.position.set(sideX, 2, -i * 15);
         ThreeEngine.scene.add(obj);
         this.props.push(obj);
-        const path = sideModels[i % sideModels.length];
-        ThreeEngine.loadGLB(path, fb, (m) => {
+        const candidates = sideModels[i % sideModels.length];
+        ThreeEngine.loadGLB(candidates, fb, (m) => {
           obj.add(m);
-          if (obj.material) obj.visible = true;
         });
       });
     }
 
-    // HUD
     document.getElementById('race-mode-label').textContent = type === 'puzzles'
       ? 'Сбор фрагментов пазла'
       : 'Погоня: забери фрагмент';
@@ -263,11 +300,14 @@ const Race = {
     const isPuzzle = this.type === 'puzzles' && r < 0.55;
     let mesh;
     if (isPuzzle) {
-      const tex = texLoader.load('assets/Puzzle_asset.PNG');
       mesh = new THREE.Mesh(
         new THREE.BoxGeometry(1.3, 1.3, 0.25),
-        new THREE.MeshBasicMaterial({ map: tex, transparent: true, color: 0xfbbf24 })
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true })
       );
+      loadTextureSmart(['Puzzle_asset.PNG', 'Puzzle_asset.png'], (tex) => {
+        mesh.material.map = tex;
+        mesh.material.needsUpdate = true;
+      });
       mesh.position.set(x, 1.15, -110);
       ThreeEngine.scene.add(mesh);
       this.items.push({ mesh, kind: 'puzzle' });
@@ -286,7 +326,6 @@ const Race = {
     if (!this.playing) return;
     if (this.roadTex) this.roadTex.offset.y -= 0.045;
 
-    // Плавное перестроение + тряска камеры
     const tx = this.lanes[this.lane];
     const dx = tx - this.player.position.x;
     this.player.position.x += dx * 0.17;
@@ -296,13 +335,11 @@ const Race = {
     ThreeEngine.camera.position.x = (Math.random() - 0.5) * ThreeEngine.shake;
     ThreeEngine.camera.position.y = 4.1 + (Math.random() - 0.5) * ThreeEngine.shake * 0.6;
 
-    // Клонирование окружения
     this.props.forEach(p => {
       p.position.z += this.speed;
       if (p.position.z > 16) p.position.z -= 210;
     });
 
-    // Поведение соперника в погоне
     if (this.type === 'chase' && this.rival) {
       this.rival.position.x = Math.sin(Date.now() * 0.0014) * 3.8;
       this.chaseDist = Math.min(100, this.chaseDist + 0.045);
@@ -310,7 +347,6 @@ const Race = {
       if (this.chaseDist >= 100) { this.puzzles = 1; this.finish(true, false); return; }
     }
 
-    // Спавн и столкновения
     this.spawnTimer++;
     if (this.spawnTimer > 34) { this.spawnItem(); this.spawnTimer = 0; }
 
@@ -346,7 +382,7 @@ const Race = {
   }
 };
 
-// --- 3D-ГАРАЖ: УХОД ЗА КАМАРО (4 ракурса + двойная грязь + лейка) ---
+// --- 3D-ГАРАЖ: УХОД ЗА КАМАРО ---
 const Garage = {
   views: [
     { name: 'Перед', pos: [0, 1.8, 5.4], look: [0, 0.7, 0] },
@@ -375,18 +411,16 @@ const Garage = {
     spot.position.set(0, 4.5, 2.5);
     ThreeEngine.scene.add(spot);
 
-    // Простой 3D-пол + подгрузка garage.glb
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 24),
       new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 })
     );
     floor.rotation.x = -Math.PI / 2;
     ThreeEngine.scene.add(floor);
-    ThreeEngine.loadGLB('assets/garage.glb', () => new THREE.Group(), (m) => {
+    ThreeEngine.loadGLB(['garage.glb', 'Garage.glb'], () => new THREE.Group(), (m) => {
       ThreeEngine.scene.add(m);
     });
 
-    // Модель Камаро
     const fbCamaro = () => {
       const g = new THREE.Group();
       const b = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.8, 4.2), new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.8, roughness: 0.25 }));
@@ -394,32 +428,39 @@ const Garage = {
     };
     this.camaro = fbCamaro();
     ThreeEngine.scene.add(this.camaro);
-    ThreeEngine.loadGLB('assets/Camaro.glb', fbCamaro, (m) => {
+    ThreeEngine.loadGLB(['Camaro.glb', 'camaro.glb'], fbCamaro, (m) => {
       ThreeEngine.scene.remove(this.camaro);
       m.scale.set(1.25, 1.25, 1.25);
       this.camaro = m;
       ThreeEngine.scene.add(this.camaro);
     });
 
-    // Пятна грязи (твои Dirt1–3.PNG) на 4 сторонах
     this.dirtSpots = [];
-    const dirtFiles = ['assets/Dirt1.PNG', 'assets/Dirt2.PNG', 'assets/Dirt3.PNG'];
+    const dirtPools = [
+      ['Dirt1.PNG', 'Dirt1.png'],
+      ['Dirt2.PNG', 'Dirt2.png'],
+      ['Dirt3.PNG', 'Dirt3.png']
+    ];
     const coords = [
       [0, 0.9, 2.2, 0], [0.6, 0.8, -2.2, Math.PI],
       [1.15, 0.9, 0.2, Math.PI / 2], [-1.15, 0.9, -0.2, -Math.PI / 2]
     ];
     coords.forEach(([x, y, z, ry], i) => {
-      const tex = texLoader.load(dirtFiles[i % 3]);
-      const spot = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.4, 0.9),
-        new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: (App.state.dirt[i] / 100) * 0.9, side: THREE.DoubleSide })
-      );
+      const mat = new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: (App.state.dirt[i] / 100) * 0.9,
+        side: THREE.DoubleSide
+      });
+      loadTextureSmart(dirtPools[i % 3], (tex) => {
+        mat.map = tex;
+        mat.needsUpdate = true;
+      });
+      const spot = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.9), mat);
       spot.position.set(x, y, z); spot.rotation.y = ry;
       ThreeEngine.scene.add(spot);
       this.dirtSpots.push(spot);
     });
 
-    // Частицы «лейки» (веер воды без сложной физики)
     const pGeo = new THREE.BufferGeometry();
     const pPos = new Float32Array(90 * 3);
     for (let i = 0; i < 90; i++) {
