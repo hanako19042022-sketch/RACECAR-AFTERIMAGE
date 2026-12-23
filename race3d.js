@@ -1,7 +1,36 @@
-// --- 3D-ДВИЖОК: КОНСТРУКТОР ПО ЭЛЕМЕНТАМ + ОРБИТАЛЬНЫЙ РИГ ГАРАЖА ---
+// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + ОРБИТАЛЬНЫЙ РИГ ГАРАЖА + БРЁВНА ТОЛЬКО В ПРЕПЯТСТВИЯХ ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
 const ASSET_BASE = '';
+
+const BASE_OVERRIDES = {
+  camaro: { x: -2, y: -0.5, z: 0, ry: 0, s: 185.799 },
+  camera: { x: -0.377, y: 6.2, z: 10, ry: 0, s: 83 },
+  garage_pivot: {
+    x: -2, y: 0, z: 0, ry: -1.571, s: 1,
+    rig: { distance: 6.2, height: 1.8, targetY: -0.2, fov: 78 }
+  },
+  obstacles_layer: {
+    x: 0, y: 0, z: 0, ry: 0, s: 1,
+    itemScale: 1.9, itemRotY: 0, itemOffsetY: -0.15, offsetX: 0, spacingZ: 55
+  },
+  lamps_group: {
+    x: 0, y: 0, z: 0, ry: 0, s: 1,
+    itemScale: 1.6, itemRotY: 3.12, itemOffsetY: -1.4, offsetX: 7.6, spacingZ: 18
+  },
+  billboards_group: {
+    x: 0, y: -1, z: 80, ry: 0, s: 0.85,
+    itemScale: 12, itemRotY: -0.03, itemOffsetY: -1.25, offsetX: 23, spacingZ: 120
+  },
+  stadium_group: {
+    x: 0, y: 0, z: 0, ry: 0, s: 1,
+    itemScale: 0.9, itemRotY: 1.57, itemOffsetY: -5.5, offsetX: 28, spacingZ: 180
+  },
+  trees_group: {
+    x: 0, y: 0, z: 0, ry: 0, s: 1,
+    itemScale: 2, itemRotY: 0, itemOffsetY: -1.1, offsetX: 10.2, spacingZ: 18
+  }
+};
 
 function assetUrl(name) {
   return `${ASSET_BASE}${encodeURIComponent(name)}`;
@@ -27,14 +56,21 @@ function normalizeModelSize(obj, targetMaxDim) {
   obj.position.y -= box2.min.y;
 }
 
-// Мягкая защита от полного «провала» в чёрный БЕЗ перекраски оттенка
-function keepNativeMaterials(obj) {
+// Сохраняем родной оттенок машин, но подсвечиваем совсем чёрные участки, чтобы «Зелёнка» не проваливалась
+function keepNativeMaterials(obj, liftDark = false) {
   obj.traverse((child) => {
     if (!child.isMesh || !child.material) return;
     const mats = Array.isArray(child.material) ? child.material : [child.material];
     mats.forEach((m) => {
       if ('metalness' in m && m.metalness > 0.85) m.metalness = 0.55;
       if ('roughness' in m && m.roughness < 0.15) m.roughness = 0.25;
+      if (liftDark && m.color && 'emissive' in m) {
+        const lum = (m.color.r + m.color.g + m.color.b) / 3;
+        if (lum < 0.14) {
+          m.emissive.setHex(0x0b2e22);
+          m.emissiveIntensity = 0.55;
+        }
+      }
       m.needsUpdate = true;
     });
   });
@@ -94,7 +130,10 @@ const SceneEditor = {
   open: false,
   targets: {},
   layerConfigs: {},
-  customOverrides: JSON.parse(localStorage.getItem('racecar_3d_overrides_final') || '{}'),
+  customOverrides: {
+    ...BASE_OVERRIDES,
+    ...JSON.parse(localStorage.getItem('racecar_3d_overrides_final') || '{}')
+  },
 
   setButtonVisible(v) {
     document.getElementById('btn-toggle-editor').style.display = v ? 'block' : 'none';
@@ -293,14 +332,15 @@ const SceneEditor = {
   },
   resetCurrent() {
     const { key } = this.current();
-    delete this.customOverrides[key];
+    if (BASE_OVERRIDES[key]) this.customOverrides[key] = structuredClone(BASE_OVERRIDES[key]);
+    else delete this.customOverrides[key];
     localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides));
-    alert('Сброшено: ' + key + '. Переоткрой сцену.');
+    alert('Возвращено к базе: ' + key + '. Переоткрой сцену.');
   },
   resetAll() {
-    this.customOverrides = {};
-    localStorage.removeItem('racecar_3d_overrides_final');
-    alert('Все слои сброшены. Переоткрой сцену.');
+    this.customOverrides = structuredClone(BASE_OVERRIDES);
+    localStorage.setItem('racecar_3d_overrides_final', JSON.stringify(this.customOverrides));
+    alert('Все слои возвращены к базе. Переоткрой сцену.');
   },
   copyJSON() {
     const txt = JSON.stringify(this.customOverrides, null, 2);
@@ -385,14 +425,14 @@ const ThreeEngine = {
     });
   },
 
-  loadGLB(candidates, fallbackMesh, onLoad, targetSize = null) {
+  loadGLB(candidates, fallbackMesh, onLoad, targetSize = null, liftDark = false) {
     const list = Array.isArray(candidates) ? candidates : [candidates];
     let idx = 0;
     const tryNext = () => {
       if (idx >= list.length) { onLoad(fallbackMesh(), false); return; }
       loader.load(assetUrl(list[idx++]), (gltf) => {
         const m = gltf.scene;
-        keepNativeMaterials(m);
+        keepNativeMaterials(m, liftDark);
         if (targetSize) normalizeModelSize(m, targetSize);
         onLoad(m, true);
       }, undefined, tryNext);
@@ -441,9 +481,9 @@ const Race = {
 
     ThreeEngine.clearScene();
     ThreeEngine.mode = 'race';
-    ThreeEngine.camera.fov = 80;
+    ThreeEngine.camera.fov = 83;
     ThreeEngine.camera.updateProjectionMatrix();
-    ThreeEngine.camera.position.set(-0.4, 6.2, 10.6);
+    ThreeEngine.camera.position.set(-0.377, 6.2, 10);
     ThreeEngine.camera.lookAt(0, 1.4, -18);
     SceneEditor.register('camera', ThreeEngine.camera);
 
@@ -451,8 +491,8 @@ const Race = {
     const fogColor = isForest ? 0x9db0a6 : 0x223352;
     ThreeEngine.scene.fog = new THREE.FogExp2(fogColor, isForest ? 0.014 : 0.012);
 
-    ThreeEngine.scene.add(new THREE.HemisphereLight(isForest ? 0xf0fdf4 : 0xbae6fd, isForest ? 0x2f483b : 0x1e293b, 1.85));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    ThreeEngine.scene.add(new THREE.HemisphereLight(isForest ? 0xf0fdf4 : 0xbae6fd, isForest ? 0x2f483b : 0x1e293b, 1.95));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
     keyLight.position.set(10, 22, 14);
     ThreeEngine.scene.add(keyLight);
 
@@ -526,7 +566,7 @@ const Race = {
       ThreeEngine.scene.add(this.player);
       SceneEditor.register('player_aston', this.player);
       Preloader.step('Aston Martin готов');
-    }, 7.4);
+    }, 7.4, true);
 
     if (type === 'chase') {
       this.rival = fallbackCar(0xe11d48);
@@ -540,15 +580,16 @@ const Race = {
         ThreeEngine.scene.add(this.rival);
         SceneEditor.register('rival', this.rival);
         Preloader.step('Соперник готов');
-      }, 7.4);
+      }, 7.4, true);
     }
 
     const obsGroup = new THREE.Group();
     ThreeEngine.scene.add(obsGroup);
     this.layers.obstacles_layer = obsGroup;
-    const obsCfg = { itemScale: 1, itemRotY: 0, itemOffsetY: -0.15, offsetX: 0, spacingZ: 1, faceRoad: false };
+    const obsCfg = { itemScale: 1.9, itemRotY: 0, itemOffsetY: -0.15, offsetX: 0, spacingZ: 55, faceRoad: false };
     SceneEditor.register('obstacles_layer', obsGroup, obsCfg);
 
+    // Брёвна (wood_obstacle.glb) — только в препятствиях на полосе в лесу
     const obsFiles = isForest
       ? ['wood_obstacle.glb', 'concrete_road_barrier.glb']
       : ['obstacle_city.glb', 'road_blocker_city.glb', 'concrete_road_barrier.glb'];
@@ -605,15 +646,14 @@ const Race = {
     };
 
     if (isForest) {
-      addLayer('trees_group', ['tree1.glb'], 16, { itemScale: 1, itemRotY: 0, itemOffsetY: -1.1, offsetX: 10.2, spacingZ: 18, altSide: true, faceRoad: false }, 13);
-      addLayer('logs_group', ['Tree2.glb'], 12, { itemScale: 1, itemRotY: Math.PI * 0.5, itemOffsetY: -1.2, offsetX: 9.8, spacingZ: 24, altSide: true, zBias: -8, faceRoad: false }, 12);
+      addLayer('trees_group', ['tree1.glb'], 16, { itemScale: 2, itemRotY: 0, itemOffsetY: -1.1, offsetX: 10.2, spacingZ: 18, altSide: true, faceRoad: false }, 13);
       Preloader.step('Лес готов');
       return;
     }
 
-    addLayer('lamps_group', ['streetlight.glb'], 20, { itemScale: 1.35, itemRotY: 0, itemOffsetY: -1.4, offsetX: 7.6, spacingZ: 18, altSide: true, faceRoad: true }, 9.5);
-    addLayer('billboards_group', ['billboard.glb'], 5, { itemScale: 1, itemRotY: 0, itemOffsetY: -0.8, offsetX: 16, spacingZ: 75, altSide: true, zBias: -45, faceRoad: true }, 14);
-    addLayer('stadium_group', ['Stadium_seating.glb'], 2, { itemScale: 1, itemRotY: 0, itemOffsetY: -5.5, offsetX: 28, spacingZ: 180, altSide: true, zBias: -80, faceRoad: true }, 22);
+    addLayer('lamps_group', ['streetlight.glb'], 20, { itemScale: 1.6, itemRotY: 3.12, itemOffsetY: -1.4, offsetX: 7.6, spacingZ: 18, altSide: true, faceRoad: true }, 9.5);
+    addLayer('billboards_group', ['billboard.glb'], 5, { itemScale: 12, itemRotY: -0.03, itemOffsetY: -1.25, offsetX: 23, spacingZ: 120, altSide: true, zBias: -45, faceRoad: true }, 14);
+    addLayer('stadium_group', ['Stadium_seating.glb'], 2, { itemScale: 0.9, itemRotY: 1.57, itemOffsetY: -5.5, offsetX: 28, spacingZ: 180, altSide: true, zBias: -80, faceRoad: true }, 22);
     Preloader.step('Город готов');
   },
 
@@ -677,7 +717,7 @@ const Race = {
 
     ThreeEngine.shake = Math.max(0.05, ThreeEngine.shake * 0.88);
     if (!SceneEditor.open) {
-      ThreeEngine.camera.position.x = -0.4 + (Math.random() - 0.5) * ThreeEngine.shake;
+      ThreeEngine.camera.position.x = -0.377 + (Math.random() - 0.5) * ThreeEngine.shake;
       ThreeEngine.camera.position.y = 6.2 + (Math.random() - 0.5) * ThreeEngine.shake * 0.45;
     }
 
@@ -734,7 +774,7 @@ const Race = {
   }
 };
 
-// --- 3D-ГАРАЖ (Орбитальный риг камеры вокруг оси) ---
+// --- 3D-ГАРАЖ ---
 const Garage = {
   views: [
     { name: 'Перед', yaw: 0 },
@@ -742,7 +782,7 @@ const Garage = {
     { name: 'Зад',   yaw: Math.PI },
     { name: 'Лево',  yaw: Math.PI / 2 }
   ],
-  rig: { distance: 5.4, height: 1.35, targetY: 1.15, fov: 62 },
+  rig: { distance: 6.2, height: 1.8, targetY: -0.2, fov: 78 },
   pivot: null,
   viewIdx: 0, tool: 'foam', camaro: null, dirtSpots: [], sprayParticles: null, sprayActive: false,
   holdTimer: null, holdKey: null, holdPct: 0,
@@ -761,7 +801,7 @@ const Garage = {
     ThreeEngine.scene.add(spot);
 
     this.pivot = new THREE.Group();
-    this.pivot.position.set(0, 0, 0);
+    this.pivot.position.set(-2, 0, 0);
     ThreeEngine.scene.add(this.pivot);
     SceneEditor.register('garage_pivot', this.pivot);
 
@@ -804,7 +844,7 @@ const Garage = {
     App.goTo('garage-hud');
     SceneEditor.setButtonVisible(true);
 
-    Preloader.begin(2, () => this.say('Ось готова — зуми колёсиком и крути как удобно.'));
+    Preloader.begin(2, () => this.say('База готова. Переходим к механике игры.'));
 
     ThreeEngine.loadGLB(['garage.glb', 'Garage.glb'], () => new THREE.Group(), (m) => {
       m.position.set(0, 0.6, 0); m.rotation.y = 0; m.scale.setScalar(1.38);
@@ -815,12 +855,11 @@ const Garage = {
 
     ThreeEngine.loadGLB(['Camaro.glb', 'camaro.glb'], fbCamaro, (m) => {
       ThreeEngine.scene.remove(this.camaro);
-      m.scale.setScalar(2.4);
       this.camaro = m;
       ThreeEngine.scene.add(this.camaro);
       SceneEditor.register('camaro', this.camaro);
       Preloader.step('Камаро загружена');
-    });
+    }, null, true);
   },
 
   updateCameraRig(instant = false) {
