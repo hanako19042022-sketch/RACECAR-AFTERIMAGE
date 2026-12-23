@@ -44,6 +44,19 @@ function boostModelVisibility(obj, minMetalness = 0.25) {
   });
 }
 
+function makeFogCloudTexture(rgbaCenter = 'rgba(205,220,235,0.65)', rgbaMid = 'rgba(170,190,210,0.26)') {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(128, 128, 12, 128, 128, 124);
+  grad.addColorStop(0, rgbaCenter);
+  grad.addColorStop(0.55, rgbaMid);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}
+
 function pickWeighted(pool) {
   const total = pool.reduce((s, item) => s + item.weight, 0);
   let r = Math.random() * total;
@@ -308,7 +321,7 @@ const Race = {
   playing: false, paused: false, type: 'puzzles', biome: 'night',
   lanes: [-4.4, 0, 4.4], lane: 1,
   player: null, rival: null, speed: 0.9,
-  roadTex: null, props: [], items: [], obstacleProtos: [],
+  roadTex: null, props: [], fogSprites: [], items: [], obstacleProtos: [],
   puzzles: 0, target: 5, hp: 3, timeLeft: 40, chaseDist: 35,
   spawnTimer: 0, timerInt: null, onEnd: null, puzzleTex: null,
 
@@ -326,7 +339,7 @@ const Race = {
     this.type = type; this.biome = biome; this.onEnd = onEnd;
     this.puzzles = 0; this.target = type === 'puzzles' ? 5 : 1;
     this.hp = 3; this.timeLeft = 40; this.chaseDist = 35;
-    this.lane = 1; this.items = []; this.props = []; this.obstacleProtos = []; this.spawnTimer = 0;
+    this.lane = 1; this.items = []; this.props = []; this.fogSprites = []; this.obstacleProtos = []; this.spawnTimer = 0;
 
     ThreeEngine.clearScene();
     ThreeEngine.mode = 'race';
@@ -337,20 +350,15 @@ const Race = {
     SceneEditor.register('camera', ThreeEngine.camera);
 
     const isForest = biome === 'forest';
-    const fogColor = isForest ? 0x8ea398 : 0x1a2842;
-    ThreeEngine.scene.fog = new THREE.FogExp2(fogColor, isForest ? 0.017 : 0.015);
+    const fogColor = isForest ? 0x9db0a6 : 0x223352;
+    ThreeEngine.scene.fog = new THREE.FogExp2(fogColor, isForest ? 0.014 : 0.012);
 
-    // Мощный свет, чтобы тачки не были чёрными силуэтами
-    const hemi = new THREE.HemisphereLight(isForest ? 0xe2efe8 : 0x93c5fd, isForest ? 0x2f483b : 0x1e293b, 1.65);
+    const hemi = new THREE.HemisphereLight(isForest ? 0xeef5f0 : 0x93c5fd, isForest ? 0x2f483b : 0x1e293b, 1.75);
     ThreeEngine.scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.9);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
     keyLight.position.set(10, 22, 14);
     ThreeEngine.scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(isForest ? 0x86efac : 0x6ee7b7, 1.1);
-    rimLight.position.set(-12, 10, -18);
-    ThreeEngine.scene.add(rimLight);
 
-    // Дорога с мягким краем в тумане
     const c = document.createElement('canvas'); c.width = 512; c.height = 512;
     const g = c.getContext('2d');
     g.fillStyle = '#182232'; g.fillRect(0, 0, 512, 512);
@@ -362,11 +370,21 @@ const Race = {
     this.roadTex.wrapS = this.roadTex.wrapT = THREE.RepeatWrapping;
     this.roadTex.repeat.set(1, 14);
     const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(16.5, 290),
-      new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.8, metalness: 0.1 })
+      new THREE.PlaneGeometry(16.5, 360),
+      new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.82, metalness: 0.08 })
     );
-    road.rotation.x = -Math.PI / 2; road.position.z = -120;
+    road.rotation.x = -Math.PI / 2; road.position.z = -155;
     ThreeEngine.scene.add(road);
+
+    const skirt = new THREE.Mesh(
+      new THREE.PlaneGeometry(260, 420),
+      new THREE.MeshBasicMaterial({ color: fogColor })
+    );
+    skirt.rotation.x = -Math.PI / 2;
+    skirt.position.set(0, -1.6, -165);
+    ThreeEngine.scene.add(skirt);
+
+    this.buildFogCurtain(isForest);
 
     const fallbackCar = (color) => {
       const grp = new THREE.Group();
@@ -401,7 +419,6 @@ const Race = {
       }, 1000);
     });
 
-    // Фон + тонировка под туман
     loadTextureSmart(
       isForest ? ['Forest_racing_bg.JPEG', 'Forest_racing_bg.jpeg'] : ['Night_racing_bg.JPEG', 'Night_racing_bg.jpeg'],
       (tex) => { ThreeEngine.scene.background = tex; Preloader.step('Фон загружен'); },
@@ -412,7 +429,6 @@ const Race = {
       this.puzzleTex = tex; Preloader.step('Пазл загружен');
     }, () => Preloader.step('Пазл (заглушка)'));
 
-    // Увеличенный Aston Martin ("Зелёнка")
     ThreeEngine.loadGLB(['Aston_martin.glb', 'aston_martin.glb'], () => fallbackCar(0x10b981), (m) => {
       ThreeEngine.scene.remove(this.player);
       m.rotation.y = Math.PI;
@@ -437,7 +453,6 @@ const Race = {
       }, 7.2);
     }
 
-    // Загрузка моделей препятствий вместо кубов
     const obsFiles = isForest
       ? ['wood_obstacle.glb', 'concrete_road_barrier.glb']
       : ['obstacle_city.glb', 'road_blocker_city.glb', 'concrete_road_barrier.glb'];
@@ -451,8 +466,32 @@ const Race = {
       });
     });
 
-    // Рандомный спавнер декораций по весам (фонари впритык, билборды и трибуны реже)
     this.buildWeightedProps(isForest);
+  },
+
+  buildFogCurtain(isForest) {
+    const tex = makeFogCloudTexture(
+      isForest ? 'rgba(218,230,224,0.74)' : 'rgba(130,165,205,0.60)',
+      isForest ? 'rgba(165,186,175,0.30)' : 'rgba(65,95,135,0.24)'
+    );
+
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.75, depthWrite: false });
+      const sp = new THREE.Sprite(mat);
+      sp.position.set((i - 5.5) * 18, 6 + (i % 3) * 3, -185 - (i % 2) * 18);
+      sp.scale.set(62, 30, 1);
+      ThreeEngine.scene.add(sp);
+    }
+
+    for (let i = 0; i < 20; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.58, depthWrite: false });
+      const sp = new THREE.Sprite(mat);
+      sp.position.set(side * (15 + (i % 3) * 11), 1.4 + (i % 2) * 1.4, -i * 16);
+      sp.scale.set(36, 13, 1);
+      ThreeEngine.scene.add(sp);
+      this.fogSprites.push(sp);
+    }
   },
 
   buildWeightedProps(isForest) {
@@ -462,13 +501,13 @@ const Race = {
 
     const defs = isForest
       ? [
-          { key: 'tree1', files: ['tree1.glb'], weight: 55, size: 13, offsetX: 10.2, rare: false },
-          { key: 'tree2', files: ['Tree2.glb'], weight: 45, size: 12, offsetX: 11.4, rare: false }
+          { key: 'tree1', files: ['tree1.glb'], weight: 55, size: 13, offsetX: 10.2, rotY: 0, yOffset: -1.1, rare: false },
+          { key: 'tree2', files: ['Tree2.glb'], weight: 45, size: 12, offsetX: 11.2, rotY: Math.PI * 0.5, yOffset: -1.1, rare: false }
         ]
       : [
-          { key: 'lamp', files: ['streetlight.glb'], weight: 62, size: 9.5, offsetX: 8.8, rare: false },
-          { key: 'billboard', files: ['billboard.glb'], weight: 23, size: 14, offsetX: 14.5, rare: true },
-          { key: 'stadium', files: ['Stadium_seating.glb'], weight: 15, size: 22, offsetX: 23.0, rare: true }
+          { key: 'lamp', files: ['streetlight.glb'], weight: 100, size: 9.2, offsetX: 7.4, rotY: 0, yOffset: -1.5, rare: false },
+          { key: 'billboard', files: ['billboard.glb'], weight: 22, size: 13, offsetX: 15.0, rotY: Math.PI, yOffset: -1.2, rare: true },
+          { key: 'stadium', files: ['Stadium_seating.glb'], weight: 14, size: 20, offsetX: 24.5, rotY: Math.PI, yOffset: -6.8, rare: true }
         ];
 
     const loaded = {};
@@ -485,33 +524,42 @@ const Race = {
           const pool = Object.values(loaded);
           if (!pool.length) { Preloader.step('Окружение (заглушка)'); return; }
 
-          let lastRareZ = -20;
-          for (let i = 0; i < 24; i++) {
-            const z = -i * 12;
-            const side = Math.random() < 0.5 ? -1 : 1;
-            let chosen = pickWeighted(pool);
-            if (chosen.rare && Math.abs(z - lastRareZ) < 55) {
-              chosen = pool.find(p => !p.rare) || chosen;
+          const baseDef = loaded.lamp || loaded.tree1 || pool[0];
+          const stepZ = isForest ? 15 : 18;
+          const totalCount = 20;
+
+          for (let i = 0; i < totalCount; i++) {
+            const side = i % 2 === 0 ? -1 : 1;
+            const z = -i * stepZ;
+
+            let chosen = baseDef;
+            if (isForest && loaded.tree2 && i % 3 === 1) {
+              chosen = loaded.tree2;
             }
-            if (chosen.rare) lastRareZ = z;
 
             const clone = chosen.proto.clone();
-            const jitterX = (Math.random() - 0.5) * 1.8;
-            clone.position.set(side * (chosen.offsetX + jitterX), 0, z);
-            clone.rotation.y = side < 0 ? 0 : Math.PI;
+            const baseYaw = side < 0 ? Math.PI : 0;
+            clone.position.set(side * chosen.offsetX, chosen.yOffset, z);
+            clone.rotation.y = baseYaw + (chosen.rotY || 0);
             group.add(clone);
             this.props.push(clone);
+          }
 
-            // Иногда добавляем второй объект на противоположной стороне, но не зеркально
-            if (!chosen.rare && Math.random() < 0.55) {
-              const other = pool.find(p => !p.rare) || chosen;
-              const clone2 = other.proto.clone();
-              clone2.position.set(-side * (other.offsetX + (Math.random() - 0.5) * 2.5), 0, z - 5);
-              clone2.rotation.y = -side < 0 ? 0 : Math.PI;
-              group.add(clone2);
-              this.props.push(clone2);
+          const rares = [loaded.billboard, loaded.stadium].filter(Boolean);
+          if (!isForest && rares.length) {
+            let rareSide = -1;
+            for (let z = -55; z > -totalCount * stepZ; z -= 85) {
+              const rDef = pickWeighted(rares.map(r => ({ ...r, weight: r.weight || 10 })));
+              const clone = rDef.proto.clone();
+              const yaw = rareSide < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+              clone.position.set(rareSide * rDef.offsetX, rDef.yOffset, z);
+              clone.rotation.y = yaw + (rDef.rotY || 0);
+              group.add(clone);
+              this.props.push(clone);
+              rareSide *= -1;
             }
           }
+
           Preloader.step('Окружение готово');
         }
       });
@@ -553,7 +601,7 @@ const Race = {
     } else if (this.obstacleProtos.length > 0) {
       const proto = this.obstacleProtos[Math.floor(Math.random() * this.obstacleProtos.length)];
       mesh = proto.clone();
-      mesh.position.set(x, 0, -135);
+      mesh.position.set(x, -0.15, -135);
     } else {
       mesh = new THREE.Mesh(
         new THREE.BoxGeometry(2.4, 1.2, 1.6),
@@ -579,7 +627,15 @@ const Race = {
       ThreeEngine.camera.position.x = -0.4 + (Math.random() - 0.5) * ThreeEngine.shake;
     }
 
-    this.props.forEach(p => { p.position.z += this.speed; if (p.position.z > 20) p.position.z -= 288; });
+    const loopSpan = this.biome === 'forest' ? 300 : 360;
+    this.props.forEach(p => {
+      p.position.z += this.speed;
+      if (p.position.z > 20) p.position.z -= loopSpan;
+    });
+    this.fogSprites.forEach(sp => {
+      sp.position.z += this.speed * 0.85;
+      if (sp.position.z > 20) sp.position.z -= 320;
+    });
 
     if (this.type === 'chase' && this.rival) {
       this.rival.position.x = Math.sin(Date.now() * 0.0014) * 4.0;
