@@ -94,7 +94,6 @@ function normalizeModelSize(obj, targetMaxDim) {
   obj.position.y -= box2.min.y;
 }
 
-// Сохраняем родной оттенок машин, но подсвечиваем совсем чёрные участки, чтобы «Зелёнка» не проваливалась
 function keepNativeMaterials(obj, liftDark = false) {
   obj.traverse((child) => {
     if (!child.isMesh || !child.material) return;
@@ -1268,7 +1267,7 @@ const Race = {
   }
 };
 
-// --- 3D-ГАРАЖ (PNG-ТЕКСТУРЫ + «ЖИВАЯ» ПЕНА БЕЗ 185x БАГА + ШЛАНГ-ЦИЛИНДР + 2D-БИЛБОРДНАЯ ВОДА) ---
+// --- 3D-ГАРАЖ (Sponge/Rag/Foam курсор + тряпка + лейка/шланг в AFK в углу) ---
 const Garage = {
   views: [
     { name: 'Перед', yaw: 0 },
@@ -1301,6 +1300,13 @@ const Garage = {
   toolCursorEl: null,
   _inputBound: false,
 
+  // Какой PNG показывать в курсоре для каждого режима
+  toolCursorMap: {
+    foam: 'foam',     // можно сменить на 'sponge', если хочешь губку в режиме пены
+    sponge: 'sponge',
+    rag: 'rag'
+  },
+
   loadWashTextures() {
     const defs = [
       ['foam', ['Foam.PNG', 'foam.png']],
@@ -1325,7 +1331,7 @@ const Garage = {
     if (this.toolCursorEl) return;
     const el = document.createElement('img');
     el.id = 'garage-tool-cursor';
-    el.style.cssText = 'position:fixed;width:76px;height:76px;object-fit:contain;pointer-events:none;z-index:95;display:none;transform:translate(-35%,-35%);filter:drop-shadow(0 6px 12px rgba(0,0,0,0.55));';
+    el.style.cssText = 'position:fixed;width:78px;height:78px;object-fit:contain;pointer-events:none;z-index:95;display:none;transform:translate(-35%,-35%);filter:drop-shadow(0 6px 12px rgba(0,0,0,0.55));';
     document.body.appendChild(el);
     this.toolCursorEl = el;
   },
@@ -1336,7 +1342,8 @@ const Garage = {
       this.toolCursorEl.style.display = 'none';
       return;
     }
-    const tex = this.washTextures[this.tool];
+    const texKey = this.toolCursorMap[this.tool] || this.tool;
+    const tex = this.washTextures[texKey];
     const src = tex?.image?.currentSrc || tex?.image?.src;
     if (src) {
       this.toolCursorEl.src = src;
@@ -1398,7 +1405,6 @@ const Garage = {
     this.ensureToolCursor();
     this.bindWashPointer();
 
-    // Группа «живой» пены БЕЗ наследования гигантского camaro.scale
     this.foamGroup = new THREE.Group();
     ThreeEngine.scene.add(this.foamGroup);
     this.foamItems = [];
@@ -1476,7 +1482,6 @@ const Garage = {
     this.lastFoamWorld.copy(worldPos);
     this.hasLastFoamWorld = true;
 
-    // Координаты вокруг машины без умножения на гигантский scale (.glb)
     const relPos = worldPos.clone().sub(this.camaro.position);
     const mat = new THREE.SpriteMaterial({
       map: this.washTextures.foam || null,
@@ -1706,20 +1711,20 @@ const Garage = {
     const i = this.viewIdx;
     const hitPos = this.getCarHitPoint(4.6);
 
-    if (this.tool === 'foam' || this.tool === 'sponge') {
+    if (this.tool === 'foam') {
       this.spawnFoamAtWorld(hitPos);
-      if (this.tool === 'sponge') {
-        App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 3);
-      }
+    } else if (this.tool === 'sponge') {
+      this.spawnFoamAtWorld(hitPos);
+      App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 3);
+    } else if (this.tool === 'rag') {
+      App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 5);
+      this.washFoamNearWorld(hitPos, 1.1, 0.35);
     } else if (this.tool === 'water') {
       App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 6);
       this.washFoamNearWorld(hitPos, 1.35, 0.26);
       this.sprayActive = true;
       clearTimeout(this._sp);
       this._sp = setTimeout(() => { this.sprayActive = false; }, 260);
-    } else {
-      App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 3);
-      this.washFoamNearWorld(hitPos, 0.85, 0.12);
     }
 
     if (this.dirtSpots[i]) this.dirtSpots[i].material.opacity = (App.state.dirt[i] / 100) * 0.9;
@@ -1790,25 +1795,33 @@ const Garage = {
       it.sprite.material.opacity = Math.min(1, it.life);
     }
 
-    const showHose = this.tool === 'water' && this.pointerActive;
-    if (this.nozzleSprite) this.nozzleSprite.visible = showHose;
-    if (this.hoseCylinder) this.hoseCylinder.visible = showHose;
+    // Лейка/шланг: при выборе 'water' всегда видима — либо следует за курсором, либо лежит в AFK-углу
+    const isWaterTool = this.tool === 'water';
+    if (this.nozzleSprite) this.nozzleSprite.visible = isWaterTool;
+    if (this.hoseCylinder) this.hoseCylinder.visible = isWaterTool;
     this.waterBillboards.forEach((d) => { d.sprite.visible = false; });
 
-    if (showHose && this.nozzleSprite && this.hoseCylinder) {
-      const hitPos = this.getCarHitPoint(4.6);
-      const toCam = ThreeEngine.camera.position.clone().sub(hitPos).normalize();
-      const nozzlePos = hitPos.clone().addScaledVector(toCam, 1.35);
-      this.nozzleSprite.position.copy(nozzlePos);
+    if (isWaterTool && this.nozzleSprite && this.hoseCylinder) {
+      const afkCornerPos = new THREE.Vector3(0.76, -0.72, 0.55).unproject(ThreeEngine.camera);
+      const edgeWorld = new THREE.Vector3(0.98, -0.98, 0.65).unproject(ThreeEngine.camera);
 
-      const edgeWorld = new THREE.Vector3(0.94, -0.94, 0.65).unproject(ThreeEngine.camera);
+      let nozzlePos = afkCornerPos;
+      let hitPos = null;
+
+      if (this.pointerActive) {
+        hitPos = this.getCarHitPoint(4.6);
+        const toCam = ThreeEngine.camera.position.clone().sub(hitPos).normalize();
+        nozzlePos = hitPos.clone().addScaledVector(toCam, 1.35);
+      }
+
+      this.nozzleSprite.position.copy(nozzlePos);
       const hoseDir = nozzlePos.clone().sub(edgeWorld);
       const hoseLen = Math.max(0.01, hoseDir.length());
       this.hoseCylinder.position.copy(edgeWorld).addScaledVector(hoseDir, 0.5);
       this.hoseCylinder.scale.set(1, hoseLen, 1);
       this.hoseCylinder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), hoseDir.clone().normalize());
 
-      if (this.sprayActive || this.pointerDown) {
+      if (hitPos && (this.sprayActive || this.pointerDown)) {
         const sprayDir = hitPos.clone().sub(nozzlePos);
         const sprayLen = Math.max(0.2, sprayDir.length());
         const normDir = sprayDir.clone().normalize();
