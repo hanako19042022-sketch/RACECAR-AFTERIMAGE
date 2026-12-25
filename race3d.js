@@ -1,4 +1,4 @@
-// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + УМНАЯ ПОГОНЯ + БУСТ/FOV + ЧЕСТНЫЙ КРЮГЕР + УЛУЧШЕННАЯ МОЙКА ---
+// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + ЧЕСТНАЯ ПОГОНЯ + ФИНИШНАЯ ЛИНИЯ + БЫСТРЫЙ ШИФТ + УЛУЧШЕННАЯ МОЙКА ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
 const ASSET_BASE = '';
@@ -124,6 +124,27 @@ function makeFogCloudTexture(rgbaCenter = 'rgba(205,220,235,0.65)', rgbaMid = 'r
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}
+
+function makeFinishBannerTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  const size = 32;
+  for (let y = 0; y < 128; y += size) {
+    for (let x = 0; x < 512; x += size) {
+      g.fillStyle = ((x / size + y / size) % 2 === 0) ? '#ffffff' : '#0f172a';
+      g.fillRect(x, y, size, size);
+    }
+  }
+  g.fillStyle = 'rgba(16,185,129,0.88)';
+  g.fillRect(156, 36, 200, 56);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 38px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('FINISH', 256, 65);
   return new THREE.CanvasTexture(c);
 }
 
@@ -539,17 +560,23 @@ const Race = {
   lanes: [-4.4, 0, 4.4], lane: 1,
   player: null, rival: null, speed: 0.9,
   roadTex: null, layers: {}, fogSprites: [], items: [], obstacleProtos: [],
-  puzzles: 0, target: 5, hp: 3, timeLeft: 40, chaseDist: 35,
+  puzzles: 0, target: 5, hp: 3, timeLeft: 40, chaseDist: 0,
   spawnTimer: 0, timerInt: null, onEnd: null, puzzleTex: null,
 
-  // Буст / ускорение + широкий угол камеры (FOV)
+  // Дистанция гонки и финишная линия
+  distance: 0,
+  totalDistance: 2400,   // ~ длинный раунд погони
+  finishLine: null,
+  usedKrugerInRace: false,
+
+  // Буст / ускорение (ЩЕДРЫЙ SHIFT: дольше длится, быстрее откатывается)
   boostActive: false,
   boostTimer: 0,
   boostCooldown: 0,
-  boostDurationFrames: 95,   // ~1.6s при 60fps
-  boostCooldownFrames: 270,  // ~4.5s перезарядка
+  boostDurationFrames: 150,  // ~2.5s при 60fps
+  boostCooldownFrames: 95,   // ~1.6s перезарядка
   baseFov: 83,
-  boostFov: 100,
+  boostFov: 102,
 
   // Умный соперник и честный удар Крюгера
   rivalLane: 1,
@@ -579,8 +606,7 @@ const Race = {
     if (!this.playing || this.paused || this.type !== 'chase' || !this.rival || !this.player) return false;
     const dz = Math.abs(this.rival.position.z - this.player.position.z);
     const dx = Math.abs(this.rival.position.x - this.player.position.x);
-    const closingIn = this.boostActive || this.speed >= 1.15 || dz < 10.5;
-    return dz < 13.5 && dx < 6.8 && closingIn;
+    return dz < 14.5 && dx < 7.5;
   },
 
   updateKrugerHUD() {
@@ -614,7 +640,7 @@ const Race = {
         const worldX = it.inObsLayer && this.layers.obstacles_layer
           ? it.mesh.position.x + this.layers.obstacles_layer.position.x
           : it.mesh.position.x;
-        const dz = rz - it.mesh.position.z; // > 0 значит препятствие впереди соперника
+        const dz = rz - it.mesh.position.z;
         if (dz > -4 && dz < 42 && Math.abs(worldX - lx) < 2.6) {
           danger += (46 - dz);
         }
@@ -626,6 +652,42 @@ const Race = {
     scores.sort((a, b) => a.danger - b.danger);
     this.rivalLane = scores[0].idx;
     this.rivalTargetX = this.lanes[this.rivalLane];
+  },
+
+  buildFinishLine() {
+    const grp = new THREE.Group();
+    const bannerTex = makeFinishBannerTexture();
+
+    // Шахматная линия прямо на асфальте
+    const strip = new THREE.Mesh(
+      new THREE.PlaneGeometry(16.5, 4.2),
+      new THREE.MeshBasicMaterial({ map: bannerTex, side: THREE.DoubleSide })
+    );
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.y = 0.08;
+    grp.add(strip);
+
+    // Опоры арки слева и справа
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x10b981, emissiveIntensity: 0.35 });
+    const leftP = new THREE.Mesh(new THREE.BoxGeometry(0.9, 10.5, 0.9), pillarMat);
+    leftP.position.set(-8.6, 5.25, 0);
+    grp.add(leftP);
+
+    const rightP = new THREE.Mesh(new THREE.BoxGeometry(0.9, 10.5, 0.9), pillarMat);
+    rightP.position.set(8.6, 5.25, 0);
+    grp.add(rightP);
+
+    // Верхний баннер FINISH
+    const topBanner = new THREE.Mesh(
+      new THREE.BoxGeometry(18.2, 2.8, 0.6),
+      new THREE.MeshBasicMaterial({ map: bannerTex })
+    );
+    topBanner.position.set(0, 9.8, 0);
+    grp.add(topBanner);
+
+    grp.visible = false;
+    ThreeEngine.scene.add(grp);
+    this.finishLine = grp;
   },
 
   applyLayerConfig(key) {
@@ -647,7 +709,13 @@ const Race = {
     this.playing = false; this.paused = false; clearInterval(this.timerInt);
     this.type = type; this.biome = biome; this.onEnd = onEnd;
     this.puzzles = 0; this.target = type === 'puzzles' ? 5 : 1;
-    this.hp = 3; this.timeLeft = 40; this.chaseDist = 35;
+    this.hp = 3;
+    this.timeLeft = type === 'chase' ? 65 : 50; // Больше времени на раунд
+    this.chaseDist = 0;
+    this.distance = 0;
+    this.totalDistance = type === 'chase' ? 2400 : 1800;
+    this.usedKrugerInRace = false;
+    this.finishLine = null;
     this.lane = 1; this.items = []; this.layers = {}; this.fogSprites = []; this.obstacleProtos = []; this.spawnTimer = 0;
 
     // Сброс буста и ИИ соперника
@@ -692,6 +760,7 @@ const Race = {
     ThreeEngine.scene.add(skirt);
 
     this.buildFogCurtain(isForest);
+    this.buildFinishLine();
 
     const fallbackCar = (color) => {
       const grp = new THREE.Group();
@@ -703,13 +772,15 @@ const Race = {
     SceneEditor.register('player_aston', this.player);
 
     const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
-    setTxt('race-mode-label', type === 'puzzles' ? 'Сбор фрагментов пазла' : 'Погоня: забери фрагмент');
+    setTxt('race-mode-label', type === 'puzzles' ? 'Сбор фрагментов пазла' : 'Погоня: обгони до финиша!');
     setTxt('race-puzzles', '0');
     setTxt('race-target', this.target);
     setTxt('race-hp', '3');
     setTxt('race-time', this.timeLeft);
     const chaseWrap = document.getElementById('chase-bar-wrap');
     if (chaseWrap) chaseWrap.style.display = type === 'chase' ? 'block' : 'none';
+    const bar = document.getElementById('chase-progress');
+    if (bar) bar.style.width = '0%';
     this.updateBoostHUD();
     this.updateKrugerHUD();
 
@@ -718,7 +789,6 @@ const Race = {
     const pauseBtn = document.getElementById('btn-pause-race');
     if (pauseBtn) { pauseBtn.style.display = 'inline-block'; pauseBtn.textContent = '⏸ Пауза'; }
 
-    // В режиме погони препятствия компактнее, чтобы были окна для обгона
     const obsSize = type === 'chase' ? 2.1 : 3.0;
     const obsFiles = isForest
       ? [{ file: 'concrete_road_barrier.glb', size: obsSize }]
@@ -731,12 +801,18 @@ const Race = {
     const totalSteps = 2 + (type === 'chase' ? 1 : 0) + obsFiles.length + 1;
     Preloader.begin(totalSteps, () => {
       this.playing = true;
-      this.showRadio(type === 'puzzles' ? 'Собирай пазлы. Трек готов!' : 'Жми SHIFT для буста, сблизься и бей Крюгером!', type === 'chase');
+      this.showRadio(type === 'puzzles' ? 'Собирай пазлы. Трек готов!' : 'Жми SHIFT для буста, обгони его до финиша!', type === 'chase');
       this.timerInt = setInterval(() => {
         if (!this.playing || this.paused) return;
         this.timeLeft--;
         setTxt('race-time', this.timeLeft);
-        if (this.timeLeft <= 0) this.finish(this.type === 'puzzles' ? this.puzzles >= this.target : this.chaseDist >= 100);
+        if (this.timeLeft <= 0) {
+          // Честное условие: победа только если реально обогнали соперника или собрали все пазлы
+          const won = this.type === 'puzzles'
+            ? this.puzzles >= this.target
+            : (this.rival ? this.rival.position.z > this.player.position.z : false);
+          this.finish(won, this.usedKrugerInRace);
+        }
       }, 1000);
     });
 
@@ -761,12 +837,12 @@ const Race = {
 
     if (type === 'chase') {
       this.rival = fallbackCar(0xe11d48);
-      this.rival.position.set(0, 0, -12.5);
+      this.rival.position.set(0, 0, -14.5);
       ThreeEngine.scene.add(this.rival);
       ThreeEngine.loadGLB(['Car1.glb', 'car1.glb'], () => fallbackCar(0xe11d48), (m) => {
         ThreeEngine.scene.remove(this.rival);
         m.rotation.y = Math.PI;
-        m.position.set(0, 0, -12.5);
+        m.position.set(0, 0, -14.5);
         this.rival = m;
         ThreeEngine.scene.add(this.rival);
         SceneEditor.register('rival', this.rival);
@@ -859,31 +935,24 @@ const Race = {
 
   krugerStrike() {
     if (!this.canKrugerStrike()) {
-      this.showRadio('Рано! Подтянись ближе и набери ход.', false);
+      this.showRadio('Рано! Подтянись ближе и бей!', false);
       return;
     }
 
     const sideDir = this.rival.position.x >= this.player.position.x ? 1 : -1;
     this.krugerAnimTimer = 18;
-    this.rivalSlowTimer = 75;
+    this.rivalSlowTimer = 120; // Соперник заметно теряет скорость
+    this.usedKrugerInRace = true;
     ThreeEngine.shake = 1.25;
 
-    this.rival.position.x += sideDir * 1.9;
-    this.rival.rotation.z = -sideDir * 0.38;
-    this.player.position.x -= sideDir * 0.55;
-    this.speed = Math.max(0.72, this.speed * 0.86);
+    // Отталкиваем соперника вбок и НАЗАД относительно игрока — реальная возможность обогнать!
+    this.rival.position.x += sideDir * 2.1;
+    this.rival.position.z += 5.5;
+    this.rival.rotation.z = -sideDir * 0.42;
+    this.player.position.x -= sideDir * 0.45;
+    this.speed = Math.max(0.85, this.speed * 0.94);
 
-    this.chaseDist = Math.min(100, this.chaseDist + 34);
-    const bar = document.getElementById('chase-progress');
-    if (bar) bar.style.width = this.chaseDist + '%';
-    this.showRadio('Щёлк… [помеха]: «Жёстко. Теперь не отпускай!»', true);
-
-    if (this.chaseDist >= 100) {
-      this.puzzles = 1;
-      const puz = document.getElementById('race-puzzles');
-      if (puz) puz.textContent = '1';
-      this.finish(true, true);
-    }
+    this.showRadio('Щёлк… [помеха]: «Красиво! Жми газ, обходи его!»', true);
   },
 
   spawnItem() {
@@ -928,9 +997,9 @@ const Race = {
     }
 
     const targetSpeed = this.type === 'chase'
-      ? (this.boostActive ? 1.55 : 0.96)
-      : (this.boostActive ? 1.38 : 0.9);
-    this.speed += (targetSpeed - this.speed) * 0.08;
+      ? (this.boostActive ? 1.68 : 0.96)
+      : (this.boostActive ? 1.42 : 0.9);
+    this.speed += (targetSpeed - this.speed) * 0.09;
 
     const targetFov = this.boostActive ? this.boostFov : this.baseFov;
     if (!SceneEditor.open && Math.abs(ThreeEngine.camera.fov - targetFov) > 0.15) {
@@ -938,6 +1007,24 @@ const Race = {
       ThreeEngine.camera.updateProjectionMatrix();
     }
     this.updateBoostHUD();
+
+    // Продвигаемся по трассе к финишу
+    this.distance += this.speed;
+    const progress = Math.min(100, (this.distance / this.totalDistance) * 100);
+    this.chaseDist = progress;
+    const bar = document.getElementById('chase-progress');
+    if (bar && this.type === 'chase') bar.style.width = progress + '%';
+
+    // Показываем и двигаем реальную финишную арку на последних ~220 единицах трассы
+    const distRemaining = this.totalDistance - this.distance;
+    if (this.finishLine) {
+      if (distRemaining < 220) {
+        this.finishLine.visible = true;
+        this.finishLine.position.z = -distRemaining;
+      } else {
+        this.finishLine.visible = false;
+      }
+    }
 
     if (this.roadTex) this.roadTex.offset.y -= 0.048 * (this.speed / 0.9);
 
@@ -971,32 +1058,45 @@ const Race = {
       if (sp.position.z > 20) sp.position.z -= 320;
     });
 
+    // Физика соперника: можно реально обогнать с буста или после удара Крюгера!
     if (this.type === 'chase' && this.rival) {
       if (this.spawnTimer % 12 === 0) this.pickSafeRivalLane();
       const rdx = this.rivalTargetX - this.rival.position.x;
       this.rival.position.x += rdx * 0.075;
 
-      const desiredZ = this.boostActive ? -6.8 : (this.rivalSlowTimer > 0 ? -8.5 : -13.5);
-      this.rival.position.z += (desiredZ - this.rival.position.z) * 0.05;
+      // Относительная скорость: если игрок быстрее — соперник уходит назад (+Z, за спину игрока!)
+      const rivalPace = this.rivalSlowTimer > 0 ? 0.78 : 1.04;
+      const relZ = (this.speed - rivalPace) * 0.45;
+      this.rival.position.z += relZ;
+      this.rival.position.z = Math.max(-28, Math.min(18, this.rival.position.z));
 
       if (this.rivalSlowTimer > 0) {
         this.rivalSlowTimer--;
-        this.chaseDist = Math.min(100, this.chaseDist + 0.14);
       } else {
         this.rival.rotation.z *= 0.88;
-        this.chaseDist = Math.min(100, this.chaseDist + (this.boostActive ? 0.11 : 0.035));
       }
 
-      const bar = document.getElementById('chase-progress');
-      if (bar) bar.style.width = this.chaseDist + '%';
       this.updateKrugerHUD();
-
-      if (this.chaseDist >= 100) { this.puzzles = 1; this.finish(true, false); return; }
     }
 
-    const spawnInterval = this.type === 'chase' ? 62 : 38;
-    this.spawnTimer++;
-    if (this.spawnTimer > spawnInterval) { this.spawnItem(); this.spawnTimer = 0; }
+    // Проверка пересечения финишной линии — ПОБЕДА только если ты реально впереди соперника!
+    if (this.distance >= this.totalDistance) {
+      if (this.type === 'chase') {
+        const isAhead = this.rival ? (this.rival.position.z > this.player.position.z) : true;
+        if (isAhead) this.puzzles = 1;
+        this.finish(isAhead, this.usedKrugerInRace);
+      } else {
+        this.finish(this.puzzles >= this.target, false);
+      }
+      return;
+    }
+
+    // Не спавним новые препятствия прямо перед финишем
+    const spawnInterval = this.type === 'chase' ? 68 : 38;
+    if (distRemaining > 180) {
+      this.spawnTimer++;
+      if (this.spawnTimer > spawnInterval) { this.spawnItem(); this.spawnTimer = 0; }
+    }
 
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
@@ -1156,7 +1256,6 @@ const Garage = {
     const planeW = Math.max(1.4, Math.min(size.x, size.z) * 0.72);
     const planeH = Math.max(0.8, size.y * 0.55);
 
-    // Порядок строго под Garage.views: [0: Перед, 1: Право, 2: Зад, 3: Лево]
     const sides = [
       { x: 0,   y: 0, z: hz,  ry: 0 },
       { x: hx,  y: 0, z: 0,   ry: Math.PI / 2 },
