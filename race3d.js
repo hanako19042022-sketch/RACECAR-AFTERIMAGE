@@ -460,6 +460,7 @@ const ThreeEngine = {
     window.addEventListener('keydown', (e) => {
       if (this.mode !== 'race' || !Race.playing || Race.paused) return;
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        if (Race.type !== 'chase') return;
         e.preventDefault();
         Race.triggerBoost();
       }
@@ -596,7 +597,7 @@ const Race = {
   },
 
   triggerBoost() {
-    if (!this.playing || this.paused) return;
+    if (!this.playing || this.paused || this.type !== 'chase') return;
     if (this.boostActive || this.boostCooldown > 0) return;
     this.boostActive = true;
     this.boostTimer = this.boostDurationFrames;
@@ -630,6 +631,11 @@ const Race = {
   updateBoostHUD() {
     const el = document.getElementById('boost-status');
     if (!el) return;
+    if (this.type !== 'chase') {
+      el.style.display = 'none';
+      return;
+    }
+    el.style.display = '';
     if (this.boostActive) {
       el.textContent = `БУСТ ${(this.boostTimer / 60).toFixed(1)}s`;
     } else if (this.boostCooldown > 0) {
@@ -943,6 +949,7 @@ const Race = {
   },
 
   krugerStrike() {
+    if (this.type !== 'chase') return;
     if (!this.canKrugerStrike()) {
       this.showRadio('Рано! Подтянись ближе и бей!', false);
       return;
@@ -1010,10 +1017,10 @@ const Race = {
 
     const targetSpeed = this.type === 'chase'
       ? (this.boostActive ? 1.68 : 0.96)
-      : (this.boostActive ? 1.42 : 0.9);
+      : 0.9;
     this.speed += (targetSpeed - this.speed) * 0.09;
 
-    const targetFov = this.boostActive ? this.boostFov : this.baseFov;
+    const targetFov = (this.type === 'chase' && this.boostActive) ? this.boostFov : this.baseFov;
     if (!SceneEditor.open && Math.abs(ThreeEngine.camera.fov - targetFov) > 0.15) {
       ThreeEngine.camera.fov += (targetFov - ThreeEngine.camera.fov) * 0.12;
       ThreeEngine.camera.updateProjectionMatrix();
@@ -1136,9 +1143,10 @@ const Race = {
       return;
     }
 
-    // Не спавним новые препятствия прямо перед финишем
-    const spawnInterval = this.type === 'chase' ? 68 : 38;
-    if (distRemaining > 180) {
+    // В сборе пазлов — свой плотный ритм спавна, в погоне — реже и без спавна у финиша
+    const spawnInterval = this.type === 'chase' ? 68 : 26;
+    const canSpawn = this.type === 'chase' ? (distRemaining > 180) : true;
+    if (canSpawn) {
       this.spawnTimer++;
       if (this.spawnTimer > spawnInterval) { this.spawnItem(); this.spawnTimer = 0; }
     }
