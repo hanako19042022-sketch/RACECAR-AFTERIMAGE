@@ -1,4 +1,4 @@
-// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + ЧЕСТНАЯ ПОГОНЯ + ФИНИШНАЯ ЛИНИЯ + УЛУЧШЕННАЯ МОЙКА ---
+// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + ЧЕСТНАЯ ПОГОНЯ + ФИНИШНАЯ ЛИНИЯ + БЫСТРЫЙ ШИФТ + МОЙКА + СВЕТ ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
 const ASSET_BASE = '';
@@ -94,27 +94,67 @@ function normalizeModelSize(obj, targetMaxDim) {
   obj.position.y -= box2.min.y;
 }
 
-// Сохраняем родной оттенок машин, но подсвечиваем совсем чёрные участки, чтобы «Зелёнка» не проваливалась
-function keepNativeMaterials(obj, liftDark = false) {
+function keepNativeMaterials(obj, liftDark = false, envIntensity = 1.05) {
   obj.traverse((child) => {
     if (!child.isMesh || !child.material) return;
+    child.castShadow = true;
+    child.receiveShadow = true;
     const mats = Array.isArray(child.material) ? child.material : [child.material];
     mats.forEach((m) => {
-      if ('metalness' in m && m.metalness > 0.72) m.metalness = 0.38;
-      if ('roughness' in m && m.roughness < 0.25) m.roughness = 0.36;
+      if ('metalness' in m && m.metalness > 0.72) m.metalness = 0.36;
+      if ('roughness' in m && m.roughness < 0.22) m.roughness = 0.30;
+      if ('envMapIntensity' in m) m.envMapIntensity = envIntensity;
       if (liftDark && m.color && 'emissive' in m) {
         const lum = (m.color.r + m.color.g + m.color.b) / 3;
         if (lum < 0.35) {
-          m.emissive.copy(m.color).multiplyScalar(0.65);
-          m.emissive.r = Math.max(m.emissive.r, 0.05);
-          m.emissive.g = Math.max(m.emissive.g, 0.22);
-          m.emissive.b = Math.max(m.emissive.b, 0.12);
-          m.emissiveIntensity = 0.85;
+          m.emissive.copy(m.color).multiplyScalar(0.55);
+          m.emissive.r = Math.max(m.emissive.r, 0.04);
+          m.emissive.g = Math.max(m.emissive.g, 0.18);
+          m.emissive.b = Math.max(m.emissive.b, 0.10);
+          m.emissiveIntensity = 0.7;
         }
       }
       m.needsUpdate = true;
     });
   });
+}
+
+function applyStudioEnvMap(scene, renderer, topHex, midHex, botHex, boxColor = 'rgba(255,255,255,0.52)') {
+  if (!renderer || typeof THREE.PMREMGenerator !== 'function') return null;
+  if (scene._envRT && typeof scene._envRT.dispose === 'function') {
+    scene._envRT.dispose();
+    scene._envRT = null;
+  }
+
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, topHex);
+  grad.addColorStop(0.52, midHex);
+  grad.addColorStop(1, botHex);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 128);
+
+  g.fillStyle = boxColor;
+  g.fillRect(24, 18, 62, 16);
+  g.fillRect(148, 24, 78, 12);
+  g.fillStyle = 'rgba(52,211,153,0.28)';
+  g.fillRect(96, 52, 46, 8);
+
+  const eq = new THREE.CanvasTexture(c);
+  eq.mapping = THREE.EquirectangularReflectionMapping;
+  if (THREE.SRGBColorSpace && 'colorSpace' in eq) eq.colorSpace = THREE.SRGBColorSpace;
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader?.();
+  const rt = pmrem.fromEquirectangular(eq);
+  scene.environment = rt.texture;
+  scene._envRT = rt;
+  eq.dispose();
+  pmrem.dispose();
+  return rt;
 }
 
 function makeFogCloudTexture(rgbaCenter = 'rgba(205,220,235,0.65)', rgbaMid = 'rgba(170,190,210,0.26)') {
@@ -504,6 +544,10 @@ const ThreeEngine = {
     this.renderer.setClearColor(0x0b0f19, 1);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -523,9 +567,6 @@ const ThreeEngine = {
         if (Race.type !== 'chase') return;
         e.preventDefault();
         Race.triggerBoost();
-      } else if (e.code === 'Space' && Race.type === 'chase') {
-        e.preventDefault();
-        Race.krugerStrike();
       }
     });
 
@@ -596,7 +637,7 @@ const ThreeEngine = {
     });
   },
 
-  loadGLB(candidates, fallbackMesh, onLoad, targetSize = null, liftDark = false) {
+  loadGLB(candidates, fallbackMesh, onLoad, targetSize = null, liftDark = false, envIntensity = 1.05) {
     const list = expandAssetCandidates(candidates);
     let idx = 0;
     const tryNext = () => {
@@ -610,7 +651,7 @@ const ThreeEngine = {
         assetUrl(list[idx++]),
         (gltf) => {
           const m = gltf.scene;
-          keepNativeMaterials(m, liftDark);
+          keepNativeMaterials(m, liftDark, envIntensity);
           if (targetSize) normalizeModelSize(m, targetSize);
           onLoad(m, true);
         },
@@ -813,12 +854,28 @@ const Race = {
     const isForest = biome === 'forest';
     const fogColor = isForest ? 0x9db0a6 : 0x223352;
     ThreeEngine.scene.background = new THREE.Color(fogColor);
-    ThreeEngine.scene.fog = new THREE.FogExp2(fogColor, isForest ? 0.014 : 0.012);
+    ThreeEngine.scene.fog = new THREE.FogExp2(fogColor, isForest ? 0.015 : 0.013);
+    ThreeEngine.renderer.toneMappingExposure = isForest ? 1.06 : 1.18;
 
-    ThreeEngine.scene.add(new THREE.HemisphereLight(isForest ? 0xf0fdf4 : 0xbae6fd, isForest ? 0x2f483b : 0x1e293b, 1.95));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
-    keyLight.position.set(10, 22, 14);
+    applyStudioEnvMap(
+      ThreeEngine.scene,
+      ThreeEngine.renderer,
+      isForest ? '#bbf7d0' : '#60a5fa',
+      isForest ? '#2f483b' : '#1e293b',
+      isForest ? '#121a14' : '#090d16',
+      isForest ? 'rgba(240,253,244,0.35)' : 'rgba(125,211,252,0.48)'
+    );
+
+    ThreeEngine.scene.add(new THREE.HemisphereLight(isForest ? 0xf0fdf4 : 0x93c5fd, isForest ? 0x2f483b : 0x0f172a, 1.75));
+    const keyLight = new THREE.DirectionalLight(isForest ? 0xfef9c3 : 0xe0f2fe, 2.25);
+    keyLight.position.set(14, 24, 14);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
     ThreeEngine.scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(isForest ? 0x34d399 : 0x38bdf8, 1.05);
+    rimLight.position.set(-16, 12, -28);
+    ThreeEngine.scene.add(rimLight);
 
     const c = document.createElement('canvas'); c.width = 512; c.height = 512;
     const g = c.getContext('2d');
@@ -830,8 +887,9 @@ const Race = {
     this.roadTex = new THREE.CanvasTexture(c);
     this.roadTex.wrapS = this.roadTex.wrapT = THREE.RepeatWrapping;
     this.roadTex.repeat.set(1, 14);
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(16.5, 360), new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.82 }));
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(16.5, 360), new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.72, metalness: 0.08 }));
     road.rotation.x = -Math.PI / 2; road.position.z = -155;
+    road.receiveShadow = true;
     ThreeEngine.scene.add(road);
 
     const groundTex = makeGroundTexture(isForest);
@@ -926,19 +984,14 @@ const Race = {
       }, 1000);
     });
 
-    const raceMode = ThreeEngine.mode;
     loadTextureSmart(
       isForest ? ['Forest_racing_bg.JPEG', 'Forest_racing_bg.jpeg'] : ['Night_racing_bg.JPEG', 'Night_racing_bg.jpeg'],
       (tex) => {
-        if (ThreeEngine.mode === raceMode && raceMode === 'race') {
-          ThreeEngine.scene.background = tex;
-        }
+        if (ThreeEngine.mode === 'race') ThreeEngine.scene.background = tex;
         Preloader.step('Фон загружен');
       },
       () => {
-        if (ThreeEngine.mode === raceMode && raceMode === 'race') {
-          ThreeEngine.scene.background = new THREE.Color(fogColor);
-        }
+        if (ThreeEngine.mode === 'race') ThreeEngine.scene.background = new THREE.Color(fogColor);
         Preloader.step('Фон (запасной)');
       }
     );
@@ -954,7 +1007,7 @@ const Race = {
       ThreeEngine.scene.add(this.player);
       SceneEditor.register('player_aston', this.player);
       Preloader.step('Aston Martin готов');
-    }, 7.4, true);
+    }, 7.4, true, 1.25);
 
     if (type === 'chase') {
       this.rival = fallbackCar(0xe11d48);
@@ -968,7 +1021,7 @@ const Race = {
         ThreeEngine.scene.add(this.rival);
         SceneEditor.register('rival', this.rival);
         Preloader.step('Соперник готов');
-      }, 7.4, true);
+      }, 7.4, true, 1.25);
     }
 
     const obsGroup = new THREE.Group();
@@ -981,7 +1034,7 @@ const Race = {
       ThreeEngine.loadGLB([file], () => null, (m, ok) => {
         if (ok && m) { normalizeModelSize(m, size); this.obstacleProtos.push(m); }
         Preloader.step('Препятствия готовы');
-      });
+      }, null, false, 0.9);
     });
 
     this.buildSeparateLayers(isForest);
@@ -1026,7 +1079,7 @@ const Race = {
           g.add(cl);
         }
         this.applyLayerConfig(key);
-      });
+      }, null, false, 0.85);
     };
 
     if (isForest) {
@@ -1284,7 +1337,7 @@ const Race = {
   }
 };
 
-// --- 3D-ГАРАЖ (PNG-ТЕКСТУРЫ + «ЖИВАЯ» ПЕНА БЕЗ 185x БАГА + ШЛАНГ-ЦИЛИНДР + 2D-БИЛБОРДНАЯ ВОДА) ---
+// --- 3D-ГАРАЖ (студийный свет + PMREM + Sponge курсор + Rag/Wipe + AFK-лейка) ---
 const Garage = {
   views: [
     { name: 'Перед', yaw: 0 },
@@ -1317,6 +1370,17 @@ const Garage = {
   toolCursorEl: null,
   _inputBound: false,
 
+  toolCursorMap: {
+    foam: 'sponge',
+    sponge: 'sponge',
+    rag: 'rag',
+    wipe: 'rag'
+  },
+
+  normalizeToolName(t) {
+    return t === 'wipe' ? 'rag' : t;
+  },
+
   loadWashTextures() {
     const defs = [
       ['foam', ['Foam.PNG', 'foam.png']],
@@ -1341,18 +1405,20 @@ const Garage = {
     if (this.toolCursorEl) return;
     const el = document.createElement('img');
     el.id = 'garage-tool-cursor';
-    el.style.cssText = 'position:fixed;width:76px;height:76px;object-fit:contain;pointer-events:none;z-index:95;display:none;transform:translate(-35%,-35%);filter:drop-shadow(0 6px 12px rgba(0,0,0,0.55));';
+    el.style.cssText = 'position:fixed;width:78px;height:78px;object-fit:contain;pointer-events:none;z-index:95;display:none;transform:translate(-35%,-35%);filter:drop-shadow(0 6px 12px rgba(0,0,0,0.55));';
     document.body.appendChild(el);
     this.toolCursorEl = el;
   },
 
   updateToolCursor() {
     if (!this.toolCursorEl) return;
-    if (ThreeEngine.mode !== 'garage' || !this.pointerActive || this.tool === 'water') {
+    const activeTool = this.normalizeToolName(this.tool);
+    if (ThreeEngine.mode !== 'garage' || !this.pointerActive || activeTool === 'water') {
       this.toolCursorEl.style.display = 'none';
       return;
     }
-    const tex = this.washTextures[this.tool];
+    const texKey = this.toolCursorMap[activeTool] || activeTool;
+    const tex = this.washTextures[texKey];
     const src = tex?.image?.currentSrc || tex?.image?.src;
     if (src) {
       this.toolCursorEl.src = src;
@@ -1546,10 +1612,32 @@ const Garage = {
     ThreeEngine.clearScene();
     ThreeEngine.mode = 'garage';
     ThreeEngine.scene.background = new THREE.Color(0x0b0f19);
-    ThreeEngine.scene.fog = new THREE.FogExp2(0x0b0f19, 0.025);
-    ThreeEngine.scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 1.45));
-    const spot = new THREE.PointLight(0x34d399, 3.0, 35);
-    spot.position.set(0, 5.5, 2.5);
+    ThreeEngine.scene.fog = new THREE.FogExp2(0x0b0f19, 0.024);
+    ThreeEngine.renderer.toneMappingExposure = 1.18;
+
+    applyStudioEnvMap(
+      ThreeEngine.scene,
+      ThreeEngine.renderer,
+      '#93c5fd',
+      '#1e293b',
+      '#090d16',
+      'rgba(255,255,255,0.58)'
+    );
+
+    ThreeEngine.scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.35));
+
+    const keyDir = new THREE.DirectionalLight(0xfff7ed, 1.85);
+    keyDir.position.set(6, 9, 7);
+    keyDir.castShadow = true;
+    keyDir.shadow.mapSize.set(1024, 1024);
+    ThreeEngine.scene.add(keyDir);
+
+    const rimDir = new THREE.DirectionalLight(0x34d399, 1.25);
+    rimDir.position.set(-8, 6, -7);
+    ThreeEngine.scene.add(rimDir);
+
+    const spot = new THREE.PointLight(0x7dd3fc, 2.4, 24);
+    spot.position.set(0, 5.2, 1.5);
     ThreeEngine.scene.add(spot);
 
     this.pivot = new THREE.Group();
@@ -1614,7 +1702,7 @@ const Garage = {
       ThreeEngine.scene.add(m);
       SceneEditor.register('garage_room', m);
       Preloader.step('Гараж загружен');
-    });
+    }, null, false, 0.55);
 
     ThreeEngine.loadGLB(['Camaro.glb', 'camaro.glb'], fbCamaro, (m) => {
       ThreeEngine.scene.remove(this.camaro);
@@ -1623,7 +1711,7 @@ const Garage = {
       SceneEditor.register('camaro', this.camaro);
       this.syncDirtToCar();
       Preloader.step('Камаро загружена');
-    }, null, true);
+    }, null, true, 1.35);
   },
 
   syncDirtToCar() {
@@ -1711,29 +1799,34 @@ const Garage = {
   prevView() { this.viewIdx = (this.viewIdx + 3) % 4; this.updateUI(); },
   nextView() { this.viewIdx = (this.viewIdx + 1) % 4; this.updateUI(); },
   setTool(t) {
-    this.tool = t;
-    document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+    const normalized = this.normalizeToolName(t);
+    this.tool = normalized;
+    document.querySelectorAll('.tool-btn').forEach(b => {
+      const btnTool = this.normalizeToolName(b.dataset.tool);
+      b.classList.toggle('active', btnTool === normalized);
+    });
     this.updateToolCursor();
   },
   scrub() {
     if (ThreeEngine.mode !== 'garage' || !App?.state?.dirt) return;
     const i = this.viewIdx;
     const hitPos = this.getCarHitPoint(4.6);
+    const activeTool = this.normalizeToolName(this.tool);
 
-    if (this.tool === 'foam' || this.tool === 'sponge') {
+    if (activeTool === 'foam') {
       this.spawnFoamAtWorld(hitPos);
-      if (this.tool === 'sponge') {
-        App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 3);
-      }
-    } else if (this.tool === 'water') {
+    } else if (activeTool === 'sponge') {
+      this.spawnFoamAtWorld(hitPos);
+      App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 3);
+    } else if (activeTool === 'rag') {
+      App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 5);
+      this.washFoamNearWorld(hitPos, 1.1, 0.35);
+    } else if (activeTool === 'water') {
       App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 6);
       this.washFoamNearWorld(hitPos, 1.35, 0.26);
       this.sprayActive = true;
       clearTimeout(this._sp);
       this._sp = setTimeout(() => { this.sprayActive = false; }, 260);
-    } else {
-      App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 3);
-      this.washFoamNearWorld(hitPos, 0.85, 0.12);
     }
 
     if (this.dirtSpots[i]) this.dirtSpots[i].material.opacity = (App.state.dirt[i] / 100) * 0.9;
@@ -1804,25 +1897,32 @@ const Garage = {
       it.sprite.material.opacity = Math.min(1, it.life);
     }
 
-    const showHose = this.tool === 'water' && this.pointerActive;
-    if (this.nozzleSprite) this.nozzleSprite.visible = showHose;
-    if (this.hoseCylinder) this.hoseCylinder.visible = showHose;
+    const isWaterTool = this.normalizeToolName(this.tool) === 'water';
+    if (this.nozzleSprite) this.nozzleSprite.visible = isWaterTool;
+    if (this.hoseCylinder) this.hoseCylinder.visible = isWaterTool;
     this.waterBillboards.forEach((d) => { d.sprite.visible = false; });
 
-    if (showHose && this.nozzleSprite && this.hoseCylinder) {
-      const hitPos = this.getCarHitPoint(4.6);
-      const toCam = ThreeEngine.camera.position.clone().sub(hitPos).normalize();
-      const nozzlePos = hitPos.clone().addScaledVector(toCam, 1.35);
-      this.nozzleSprite.position.copy(nozzlePos);
+    if (isWaterTool && this.nozzleSprite && this.hoseCylinder) {
+      const afkCornerPos = new THREE.Vector3(0.76, -0.72, 0.55).unproject(ThreeEngine.camera);
+      const edgeWorld = new THREE.Vector3(0.98, -0.98, 0.65).unproject(ThreeEngine.camera);
 
-      const edgeWorld = new THREE.Vector3(0.94, -0.94, 0.65).unproject(ThreeEngine.camera);
+      let nozzlePos = afkCornerPos;
+      let hitPos = null;
+
+      if (this.pointerActive) {
+        hitPos = this.getCarHitPoint(4.6);
+        const toCam = ThreeEngine.camera.position.clone().sub(hitPos).normalize();
+        nozzlePos = hitPos.clone().addScaledVector(toCam, 1.35);
+      }
+
+      this.nozzleSprite.position.copy(nozzlePos);
       const hoseDir = nozzlePos.clone().sub(edgeWorld);
       const hoseLen = Math.max(0.01, hoseDir.length());
       this.hoseCylinder.position.copy(edgeWorld).addScaledVector(hoseDir, 0.5);
       this.hoseCylinder.scale.set(1, hoseLen, 1);
       this.hoseCylinder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), hoseDir.clone().normalize());
 
-      if (this.sprayActive || this.pointerDown) {
+      if (hitPos && (this.sprayActive || this.pointerDown)) {
         const sprayDir = hitPos.clone().sub(nozzlePos);
         const sprayLen = Math.max(0.2, sprayDir.length());
         const normDir = sprayDir.clone().normalize();
@@ -1864,7 +1964,7 @@ const Garage = {
   }
 };
 
-// --- ХЕЛПЕР 2D-НОВЕЛЛЫ (ТОЛЬКО #vn-bg И СПРЯТАННЫЙ 3D-ХОЛСТ ВО ВРЕМЯ НОВЕЛЛЫ) ---
+// --- БЕЗОПАСНЫЙ ХЕЛПЕР 2D-НОВЕЛЛЫ (НЕ ПЕРЕЗАПИСЫВАЕТ App, ЕСЛИ ЕСТЬ game.js) ---
 const VN_BG_ASSETS = {
   hospitalRoom: ['Hospital_room_bg.JPEG', 'Hospital_room_bg.jpeg', 'Hospital_room_bg.jpg'],
   hospital: ['Hospital_bg.JPEG', 'Hospital_bg.jpeg', 'Hospital_bg.jpg'],
@@ -1926,67 +2026,17 @@ const VN = {
   }
 };
 
-if (!window.App) {
-  window.App = {
-    state: {
-      honesty: 50, bond: 50, care: 50,
-      dirt: [60, 60, 60, 60],
-      checks: { oil: 80, brakes: 75, tires: 90 }
-    },
-    goTo(screenName) {
-      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-      const el = document.getElementById(`screen-${screenName}`);
-      if (el) el.classList.add('active');
-      const is3D = screenName === 'race-hud' || screenName === 'garage-hud';
-      const c3 = document.getElementById('three-canvas');
-      const cf = document.getElementById('fx-canvas');
-      if (c3) c3.style.display = is3D ? 'block' : 'none';
-      if (cf) cf.style.display = is3D ? 'block' : 'none';
-      if (!is3D) {
-        ThreeEngine.mode = 'idle';
-        SceneEditor.setButtonVisible(false);
-        const p = document.getElementById('btn-pause-race');
-        if (p) p.style.display = 'none';
-      }
-    },
-    save() {
-      try { localStorage.setItem('racecar_app_state', JSON.stringify(this.state)); } catch (_) {}
-    },
-    sendFeedback() {
-      const inp = document.getElementById('feedback-input');
-      const st = document.getElementById('feedback-status');
-      const text = inp?.value?.trim() || '';
-      try {
-        const list = JSON.parse(localStorage.getItem('racecar_feedback_local') || '[]');
-        list.push({ text, ts: Date.now() });
-        localStorage.setItem('racecar_feedback_local', JSON.stringify(list));
-      } catch (_) {}
-      if (st) st.textContent = 'Сохранено локально (подключи Google Apps Script URL в race3d.js).';
-    }
-  };
-}
-
 window.addEventListener('DOMContentLoaded', () => {
+  if (window.App) return; // Если подключён game.js, он сам вызывает ThreeEngine.init() и биндит кнопки
   ThreeEngine.init();
   const byId = (id) => document.getElementById(id);
   byId('btn-open-garage')?.addEventListener('click', () => Garage.open());
   byId('btn-quick-race')?.addEventListener('click', () => Race.start({ type: 'puzzles', biome: 'night' }));
-  byId('btn-quick-chase')?.addEventListener('click', () => Race.start({ type: 'chase', biome: 'night' }));
-  byId('btn-new-game')?.addEventListener('click', () => {
-    if (window.Chapter1Runner) {
-      window.Chapter1Runner.start('0.1');
-    } else {
-      VN.setBackground('hospital');
-      App.goTo('vn');
-    }
-  });
-
+  byId('btn-quick-chase')?.addEventListener('click', () => Race.start({ type: 'chase', biome: 'forest' }));
   window.addEventListener('keydown', (e) => {
     if (ThreeEngine.mode !== 'race' || !Race.playing || Race.paused) return;
-    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
-      Race.lane = Math.max(0, Race.lane - 1);
-    } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-      Race.lane = Math.min(2, Race.lane + 1);
-    }
+    if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') Race.lane = Math.max(0, Race.lane - 1);
+    else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') Race.lane = Math.min(2, Race.lane + 1);
+    else if (e.code === 'Space' && Race.type === 'chase') Race.krugerStrike();
   });
 });
