@@ -74,12 +74,15 @@ const App = {
     checks: { oil: 80, brakes: 75, tires: 90 },
     lastSeen: Date.now(),
     sceneIdx: 0,
+    chapter1Scene: '0.1',
     flags: {}
   },
 
   init() {
     this.load();
-    if (window.ThreeEngine?.init) ThreeEngine.init();
+    if (window.ThreeEngine?.init && !window.ThreeEngine.scene) {
+      ThreeEngine.init();
+    }
 
     const byId = (id) => document.getElementById(id);
 
@@ -87,6 +90,7 @@ const App = {
     if (newGameBtn) {
       newGameBtn.onclick = () => {
         this.state.sceneIdx = 0;
+        this.state.chapter1Scene = '0.1';
         this.save();
         if (window.Chapter1Runner?.start) {
           window.Chapter1Runner.start('0.1');
@@ -164,6 +168,7 @@ const App = {
     if (screen) screen.classList.add('active');
 
     const is3D = name === 'race-hud' || name === 'garage-hud';
+    document.body.classList.toggle('mode-3d', is3D);
     const c3 = document.getElementById('three-canvas');
     const cf = document.getElementById('fx-canvas');
     if (c3) c3.style.display = is3D ? 'block' : 'none';
