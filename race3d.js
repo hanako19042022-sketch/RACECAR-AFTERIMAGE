@@ -1,7 +1,8 @@
-// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + ОРБИТАЛЬНЫЙ РИГ ГАРАЖА + БЕЗ БРЁВЕН ---
+// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + УМНАЯ ПОГОНЯ + БУСТ/FOV + ЧЕСТНЫЙ КРЮГЕР + УЛУЧШЕННАЯ МОЙКА ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
 const ASSET_BASE = '';
+const ASSET_CANDIDATES_PREFIX = ['', 'assets/'];
 
 const BASE_OVERRIDES = {
   camaro: { x: -2, y: -0.5, z: 0, ry: 0, s: 185.799 },
@@ -47,15 +48,38 @@ function loadSavedOverrides() {
 }
 
 function assetUrl(name) {
-  return `${ASSET_BASE}${encodeURIComponent(name)}`;
+  const clean = String(name).replace(/^\/+/, '');
+  return `${ASSET_BASE}${clean}`;
+}
+
+function expandAssetCandidates(candidates) {
+  const rawList = Array.isArray(candidates) ? candidates : [candidates];
+  const list = [];
+  rawList.forEach((n) => {
+    ASSET_CANDIDATES_PREFIX.forEach((p) => list.push(p + n));
+  });
+  return list;
 }
 
 function loadTextureSmart(candidates, onLoad, onError) {
-  const list = Array.isArray(candidates) ? candidates : [candidates];
+  const list = expandAssetCandidates(candidates);
   let idx = 0;
   const tryNext = () => {
-    if (idx >= list.length) { if (onError) onError(); return; }
-    texLoader.load(assetUrl(list[idx++]), (tex) => onLoad(tex), undefined, tryNext);
+    if (idx >= list.length) {
+      if (onError) onError();
+      return;
+    }
+    texLoader.load(
+      assetUrl(list[idx++]),
+      (tex) => {
+        if (THREE.SRGBColorSpace && 'colorSpace' in tex) {
+          tex.colorSpace = THREE.SRGBColorSpace;
+        }
+        onLoad(tex);
+      },
+      undefined,
+      tryNext
+    );
   };
   tryNext();
 }
@@ -104,7 +128,7 @@ function makeFogCloudTexture(rgbaCenter = 'rgba(205,220,235,0.65)', rgbaMid = 'r
 }
 
 const Preloader = {
-  total: 0, done: 0, timer: null,
+  total: 0, done: 0, timer: null, _finished: false, _onReady: null,
   begin(total, onReady) {
     this.total = Math.max(1, total);
     this.done = 0;
@@ -396,8 +420,13 @@ const ThreeEngine = {
     const canvas = document.getElementById('three-canvas');
     if (!canvas) return;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    this.renderer.setClearColor(0x0b0f19, 1);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.1, 450);
@@ -406,6 +435,14 @@ const ThreeEngine = {
     this.fxCtx = this.fxCanvas ? this.fxCanvas.getContext('2d') : null;
     this.resize();
     window.addEventListener('resize', () => this.resize());
+
+    window.addEventListener('keydown', (e) => {
+      if (this.mode !== 'race' || !Race.playing || Race.paused) return;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        e.preventDefault();
+        Race.triggerBoost();
+      }
+    });
 
     canvas.addEventListener('wheel', (e) => {
       if (this.mode !== 'garage') return;
@@ -416,7 +453,7 @@ const ThreeEngine = {
       if (SceneEditor.open && SceneEditor.current().key === 'garage_pivot') SceneEditor.syncFromTarget();
     }, { passive: false });
 
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 42; i++) {
       this.speedLines.push({
         x: Math.random() * window.innerWidth,
         y: Math.random() * window.innerHeight,
@@ -453,27 +490,44 @@ const ThreeEngine = {
     const ctx = this.fxCtx, w = this.fxCanvas.width, h = this.fxCanvas.height;
     ctx.clearRect(0, 0, w, h);
     if (this.mode !== 'race' || !Race.playing || Race.paused) return;
-    ctx.strokeStyle = 'rgba(226,252,239,0.34)';
-    ctx.lineWidth = 2.2;
+
+    const isBoost = Race.boostActive;
+    ctx.strokeStyle = isBoost ? 'rgba(125,211,252,0.58)' : 'rgba(226,252,239,0.34)';
+    ctx.lineWidth = isBoost ? 3.2 : 2.2;
+    const spdMul = isBoost ? 1.85 : 1.0;
+
     this.speedLines.forEach(l => {
-      const edgeX = l.side < 0 ? (Math.random() * w * 0.18) : (w - Math.random() * w * 0.18);
-      ctx.beginPath(); ctx.moveTo(edgeX, l.y); ctx.lineTo(edgeX + l.side * -16, l.y + l.len); ctx.stroke();
-      l.y += l.spd;
+      const edgeX = l.side < 0 ? (Math.random() * w * 0.2) : (w - Math.random() * w * 0.2);
+      ctx.beginPath();
+      ctx.moveTo(edgeX, l.y);
+      ctx.lineTo(edgeX + l.side * (isBoost ? -26 : -16), l.y + l.len * (isBoost ? 1.35 : 1));
+      ctx.stroke();
+      l.y += l.spd * spdMul;
       if (l.y > h) l.y = -l.len;
     });
   },
 
   loadGLB(candidates, fallbackMesh, onLoad, targetSize = null, liftDark = false) {
-    const list = Array.isArray(candidates) ? candidates : [candidates];
+    const list = expandAssetCandidates(candidates);
     let idx = 0;
     const tryNext = () => {
-      if (idx >= list.length) { onLoad(fallbackMesh(), false); return; }
-      loader.load(assetUrl(list[idx++]), (gltf) => {
-        const m = gltf.scene;
-        keepNativeMaterials(m, liftDark);
-        if (targetSize) normalizeModelSize(m, targetSize);
-        onLoad(m, true);
-      }, undefined, tryNext);
+      if (idx >= list.length) {
+        const fb = fallbackMesh();
+        if (fb && targetSize) normalizeModelSize(fb, targetSize);
+        onLoad(fb, false);
+        return;
+      }
+      loader.load(
+        assetUrl(list[idx++]),
+        (gltf) => {
+          const m = gltf.scene;
+          keepNativeMaterials(m, liftDark);
+          if (targetSize) normalizeModelSize(m, targetSize);
+          onLoad(m, true);
+        },
+        undefined,
+        tryNext
+      );
     };
     tryNext();
   }
@@ -488,11 +542,90 @@ const Race = {
   puzzles: 0, target: 5, hp: 3, timeLeft: 40, chaseDist: 35,
   spawnTimer: 0, timerInt: null, onEnd: null, puzzleTex: null,
 
+  // Буст / ускорение + широкий угол камеры (FOV)
+  boostActive: false,
+  boostTimer: 0,
+  boostCooldown: 0,
+  boostDurationFrames: 95,   // ~1.6s при 60fps
+  boostCooldownFrames: 270,  // ~4.5s перезарядка
+  baseFov: 83,
+  boostFov: 100,
+
+  // Умный соперник и честный удар Крюгера
+  rivalLane: 1,
+  rivalTargetX: 0,
+  rivalSlowTimer: 0,
+  krugerAnimTimer: 0,
+  krugerReady: false,
+
   togglePause(forceState = null) {
     if (!this.playing) return;
     this.paused = forceState !== null ? forceState : !this.paused;
     const btn = document.getElementById('btn-pause-race');
     if (btn) btn.textContent = this.paused ? '▶ Продолжить' : '⏸ Пауза';
+  },
+
+  triggerBoost() {
+    if (!this.playing || this.paused) return;
+    if (this.boostActive || this.boostCooldown > 0) return;
+    this.boostActive = true;
+    this.boostTimer = this.boostDurationFrames;
+    this.boostCooldown = this.boostCooldownFrames;
+    ThreeEngine.shake = Math.max(ThreeEngine.shake, 0.45);
+    this.showRadio('Турбо! Держи траекторию, выходим на корпус!', false);
+  },
+
+  canKrugerStrike() {
+    if (!this.playing || this.paused || this.type !== 'chase' || !this.rival || !this.player) return false;
+    const dz = Math.abs(this.rival.position.z - this.player.position.z);
+    const dx = Math.abs(this.rival.position.x - this.player.position.x);
+    const closingIn = this.boostActive || this.speed >= 1.15 || dz < 10.5;
+    return dz < 13.5 && dx < 6.8 && closingIn;
+  },
+
+  updateKrugerHUD() {
+    const btn = document.getElementById('btn-kruger-strike');
+    if (!btn || this.type !== 'chase') return;
+    const ready = this.canKrugerStrike();
+    this.krugerReady = ready;
+    btn.disabled = !ready;
+    btn.classList.toggle('ready', ready);
+    btn.textContent = ready ? '💥 Удар Крюгера (ГОТОВ)' : 'Удар Крюгера (сблизься)';
+  },
+
+  updateBoostHUD() {
+    const el = document.getElementById('boost-status');
+    if (!el) return;
+    if (this.boostActive) {
+      el.textContent = `БУСТ ${(this.boostTimer / 60).toFixed(1)}s`;
+    } else if (this.boostCooldown > 0) {
+      el.textContent = `КД ${(this.boostCooldown / 60).toFixed(1)}s`;
+    } else {
+      el.textContent = 'БУСТ ГОТОВ [SHIFT]';
+    }
+  },
+
+  pickSafeRivalLane() {
+    const rz = this.rival ? this.rival.position.z : -13.5;
+    const scores = this.lanes.map((lx, idx) => {
+      let danger = 0;
+      for (const it of this.items) {
+        if (it.kind !== 'obs') continue;
+        const worldX = it.inObsLayer && this.layers.obstacles_layer
+          ? it.mesh.position.x + this.layers.obstacles_layer.position.x
+          : it.mesh.position.x;
+        const dz = rz - it.mesh.position.z; // > 0 значит препятствие впереди соперника
+        if (dz > -4 && dz < 42 && Math.abs(worldX - lx) < 2.6) {
+          danger += (46 - dz);
+        }
+      }
+      danger += Math.abs(idx - this.rivalLane) * 6;
+      return { idx, danger };
+    });
+
+    scores.sort((a, b) => a.danger - b.danger);
+    this.rivalLane = scores[0].idx;
+    this.rivalTargetX = this.lanes[this.rivalLane];
   },
 
   applyLayerConfig(key) {
@@ -517,9 +650,15 @@ const Race = {
     this.hp = 3; this.timeLeft = 40; this.chaseDist = 35;
     this.lane = 1; this.items = []; this.layers = {}; this.fogSprites = []; this.obstacleProtos = []; this.spawnTimer = 0;
 
+    // Сброс буста и ИИ соперника
+    this.boostActive = false; this.boostTimer = 0; this.boostCooldown = 0;
+    this.rivalLane = 1; this.rivalTargetX = 0; this.rivalSlowTimer = 0;
+    this.krugerAnimTimer = 0; this.krugerReady = false;
+    this.speed = type === 'chase' ? 0.96 : 0.9;
+
     ThreeEngine.clearScene();
     ThreeEngine.mode = 'race';
-    ThreeEngine.camera.fov = 83;
+    ThreeEngine.camera.fov = this.baseFov;
     ThreeEngine.camera.updateProjectionMatrix();
     ThreeEngine.camera.position.set(-0.377, 6.2, 10);
     ThreeEngine.camera.lookAt(0, 1.4, -18);
@@ -571,24 +710,28 @@ const Race = {
     setTxt('race-time', this.timeLeft);
     const chaseWrap = document.getElementById('chase-bar-wrap');
     if (chaseWrap) chaseWrap.style.display = type === 'chase' ? 'block' : 'none';
+    this.updateBoostHUD();
+    this.updateKrugerHUD();
 
     App?.goTo?.('race-hud');
     SceneEditor.setButtonVisible(true);
     const pauseBtn = document.getElementById('btn-pause-race');
     if (pauseBtn) { pauseBtn.style.display = 'inline-block'; pauseBtn.textContent = '⏸ Пауза'; }
 
+    // В режиме погони препятствия компактнее, чтобы были окна для обгона
+    const obsSize = type === 'chase' ? 2.1 : 3.0;
     const obsFiles = isForest
-      ? [{ file: 'concrete_road_barrier.glb', size: 3.0 }]
+      ? [{ file: 'concrete_road_barrier.glb', size: obsSize }]
       : [
-          { file: 'obstacle_city.glb', size: 3.0 },
-          { file: 'road_blocker_city.glb', size: 3.0 },
-          { file: 'concrete_road_barrier.glb', size: 3.0 }
+          { file: 'obstacle_city.glb', size: obsSize },
+          { file: 'road_blocker_city.glb', size: obsSize },
+          { file: 'concrete_road_barrier.glb', size: obsSize }
         ];
 
     const totalSteps = 2 + (type === 'chase' ? 1 : 0) + obsFiles.length + 1;
     Preloader.begin(totalSteps, () => {
       this.playing = true;
-      this.showRadio(type === 'puzzles' ? 'Собирай пазлы. Трек готов!' : 'Жми «Удар Крюгера» (ПРОБЕЛ)!', type === 'chase');
+      this.showRadio(type === 'puzzles' ? 'Собирай пазлы. Трек готов!' : 'Жми SHIFT для буста, сблизься и бей Крюгером!', type === 'chase');
       this.timerInt = setInterval(() => {
         if (!this.playing || this.paused) return;
         this.timeLeft--;
@@ -618,12 +761,12 @@ const Race = {
 
     if (type === 'chase') {
       this.rival = fallbackCar(0xe11d48);
-      this.rival.position.set(0, 0, -18);
+      this.rival.position.set(0, 0, -12.5);
       ThreeEngine.scene.add(this.rival);
       ThreeEngine.loadGLB(['Car1.glb', 'car1.glb'], () => fallbackCar(0xe11d48), (m) => {
         ThreeEngine.scene.remove(this.rival);
         m.rotation.y = Math.PI;
-        m.position.set(0, 0, -18);
+        m.position.set(0, 0, -12.5);
         this.rival = m;
         ThreeEngine.scene.add(this.rival);
         SceneEditor.register('rival', this.rival);
@@ -634,7 +777,7 @@ const Race = {
     const obsGroup = new THREE.Group();
     ThreeEngine.scene.add(obsGroup);
     this.layers.obstacles_layer = obsGroup;
-    const obsCfg = { itemScale: 1.7, itemRotY: 0, itemOffsetY: -0.2, offsetX: 0, spacingZ: 55, faceRoad: false };
+    const obsCfg = { itemScale: type === 'chase' ? 1.35 : 1.7, itemRotY: 0, itemOffsetY: -0.2, offsetX: 0, spacingZ: 55, faceRoad: false };
     SceneEditor.register('obstacles_layer', obsGroup, obsCfg);
 
     obsFiles.forEach(({ file, size }) => {
@@ -715,12 +858,26 @@ const Race = {
   },
 
   krugerStrike() {
-    if (!this.playing || this.paused || this.type !== 'chase') return;
-    ThreeEngine.shake = 0.85;
-    this.chaseDist = Math.min(100, this.chaseDist + 24);
+    if (!this.canKrugerStrike()) {
+      this.showRadio('Рано! Подтянись ближе и набери ход.', false);
+      return;
+    }
+
+    const sideDir = this.rival.position.x >= this.player.position.x ? 1 : -1;
+    this.krugerAnimTimer = 18;
+    this.rivalSlowTimer = 75;
+    ThreeEngine.shake = 1.25;
+
+    this.rival.position.x += sideDir * 1.9;
+    this.rival.rotation.z = -sideDir * 0.38;
+    this.player.position.x -= sideDir * 0.55;
+    this.speed = Math.max(0.72, this.speed * 0.86);
+
+    this.chaseDist = Math.min(100, this.chaseDist + 34);
     const bar = document.getElementById('chase-progress');
     if (bar) bar.style.width = this.chaseDist + '%';
-    this.showRadio('Щёлк… [помеха]: «Да, вот так. Прижми его к борту.»', true);
+    this.showRadio('Щёлк… [помеха]: «Жёстко. Теперь не отпускай!»', true);
+
     if (this.chaseDist >= 100) {
       this.puzzles = 1;
       const puz = document.getElementById('race-puzzles');
@@ -752,8 +909,8 @@ const Race = {
       this.items.push({ mesh, kind: 'obs', inObsLayer: true });
       return;
     } else {
-      mesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.2, 1.6), new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x991b1b, emissiveIntensity: 0.4 }));
-      mesh.position.set(x, 0.6, -135);
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.0, 1.4), new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x991b1b, emissiveIntensity: 0.4 }));
+      mesh.position.set(x, 0.5, -135);
     }
     ThreeEngine.scene.add(mesh);
     this.items.push({ mesh, kind: isPuzzle ? 'puzzle' : 'obs', inObsLayer: false });
@@ -761,12 +918,38 @@ const Race = {
 
   update() {
     if (!this.playing || this.paused) return;
-    if (this.roadTex) this.roadTex.offset.y -= 0.048;
+
+    // Буст и плавный переход камеры в широкий угол (FOV)
+    if (this.boostActive) {
+      this.boostTimer--;
+      if (this.boostTimer <= 0) this.boostActive = false;
+    } else if (this.boostCooldown > 0) {
+      this.boostCooldown--;
+    }
+
+    const targetSpeed = this.type === 'chase'
+      ? (this.boostActive ? 1.55 : 0.96)
+      : (this.boostActive ? 1.38 : 0.9);
+    this.speed += (targetSpeed - this.speed) * 0.08;
+
+    const targetFov = this.boostActive ? this.boostFov : this.baseFov;
+    if (!SceneEditor.open && Math.abs(ThreeEngine.camera.fov - targetFov) > 0.15) {
+      ThreeEngine.camera.fov += (targetFov - ThreeEngine.camera.fov) * 0.12;
+      ThreeEngine.camera.updateProjectionMatrix();
+    }
+    this.updateBoostHUD();
+
+    if (this.roadTex) this.roadTex.offset.y -= 0.048 * (this.speed / 0.9);
 
     const tx = this.lanes[this.lane];
     const dx = tx - this.player.position.x;
     this.player.position.x += dx * 0.17;
-    this.player.rotation.z = -dx * 0.07;
+    if (this.krugerAnimTimer > 0) {
+      this.krugerAnimTimer--;
+      this.player.rotation.z = (this.rival && this.rival.position.x >= this.player.position.x ? 0.24 : -0.24);
+    } else {
+      this.player.rotation.z = -dx * 0.07;
+    }
 
     ThreeEngine.shake = Math.max(0.05, ThreeEngine.shake * 0.88);
     if (!SceneEditor.open) {
@@ -789,15 +972,31 @@ const Race = {
     });
 
     if (this.type === 'chase' && this.rival) {
-      this.rival.position.x = Math.sin(Date.now() * 0.0014) * 4.0;
-      this.chaseDist = Math.min(100, this.chaseDist + 0.045);
+      if (this.spawnTimer % 12 === 0) this.pickSafeRivalLane();
+      const rdx = this.rivalTargetX - this.rival.position.x;
+      this.rival.position.x += rdx * 0.075;
+
+      const desiredZ = this.boostActive ? -6.8 : (this.rivalSlowTimer > 0 ? -8.5 : -13.5);
+      this.rival.position.z += (desiredZ - this.rival.position.z) * 0.05;
+
+      if (this.rivalSlowTimer > 0) {
+        this.rivalSlowTimer--;
+        this.chaseDist = Math.min(100, this.chaseDist + 0.14);
+      } else {
+        this.rival.rotation.z *= 0.88;
+        this.chaseDist = Math.min(100, this.chaseDist + (this.boostActive ? 0.11 : 0.035));
+      }
+
       const bar = document.getElementById('chase-progress');
       if (bar) bar.style.width = this.chaseDist + '%';
+      this.updateKrugerHUD();
+
       if (this.chaseDist >= 100) { this.puzzles = 1; this.finish(true, false); return; }
     }
 
+    const spawnInterval = this.type === 'chase' ? 62 : 38;
     this.spawnTimer++;
-    if (this.spawnTimer > 38) { this.spawnItem(); this.spawnTimer = 0; }
+    if (this.spawnTimer > spawnInterval) { this.spawnItem(); this.spawnTimer = 0; }
 
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
@@ -883,9 +1082,16 @@ const Garage = {
     ThreeEngine.scene.add(this.dirtGroup);
     this.dirtSpots = [];
     const dirtPools = [['Dirt1.PNG', 'Dirt1.png'], ['Dirt2.PNG', 'Dirt2.png'], ['Dirt3.PNG', 'Dirt3.png']];
-    const coords = [[0, 1.15, 2.85, 0], [0.4, 1.1, -2.85, Math.PI], [1.5, 1.15, 0, Math.PI / 2], [-1.5, 1.15, 0, -Math.PI / 2]];
+    const coords = [[0, 1.15, 2.85, 0], [1.5, 1.15, 0, Math.PI / 2], [0.4, 1.1, -2.85, Math.PI], [-1.5, 1.15, 0, -Math.PI / 2]];
     coords.forEach(([x, y, z, ry], i) => {
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: ((dirtState[i] ?? 60) / 100) * 0.9, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: ((dirtState[i] ?? 60) / 100) * 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2
+      });
       loadTextureSmart(dirtPools[i % 3], (tex) => { mat.map = tex; mat.needsUpdate = true; });
       const spotMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.05), mat);
       spotMesh.position.set(x, y, z); spotMesh.rotation.y = ry;
@@ -931,31 +1137,49 @@ const Garage = {
 
   syncDirtToCar() {
     if (!this.dirtGroup || !this.camaro) return;
-    this.dirtGroup.position.copy(this.camaro.position);
-    this.dirtGroup.rotation.copy(this.camaro.rotation);
 
+    this.camaro.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(this.camaro);
+    if (box.isEmpty()) return;
+
     const size = new THREE.Vector3();
-    box.getSize(size);
     const center = new THREE.Vector3();
+    box.getSize(size);
     box.getCenter(center);
 
-    const sx = Math.max(1.8, size.x * 0.52);
-    const sz = Math.max(2.6, size.z * 0.52);
-    const cy = center.y - this.camaro.position.y;
+    this.dirtGroup.position.copy(center);
+    this.dirtGroup.rotation.set(0, this.camaro.rotation.y || 0, 0);
 
-    const localCoords = [
-      [0, cy, sz, 0],
-      [0, cy, -sz, Math.PI],
-      [sx, cy, 0, Math.PI / 2],
-      [-sx, cy, 0, -Math.PI / 2]
+    const pad = 0.14;
+    const hx = size.x * 0.5 + pad;
+    const hz = size.z * 0.5 + pad;
+    const planeW = Math.max(1.4, Math.min(size.x, size.z) * 0.72);
+    const planeH = Math.max(0.8, size.y * 0.55);
+
+    // Порядок строго под Garage.views: [0: Перед, 1: Право, 2: Зад, 3: Лево]
+    const sides = [
+      { x: 0,   y: 0, z: hz,  ry: 0 },
+      { x: hx,  y: 0, z: 0,   ry: Math.PI / 2 },
+      { x: 0,   y: 0, z: -hz, ry: Math.PI },
+      { x: -hx, y: 0, z: 0,   ry: -Math.PI / 2 }
     ];
 
     this.dirtSpots.forEach((spot, i) => {
-      const [x, y, z, ry] = localCoords[i];
-      spot.position.set(x, y, z);
-      spot.rotation.y = ry;
+      const s = sides[i];
+      if (!s) return;
+      spot.position.set(s.x, s.y, s.z);
+      spot.rotation.set(0, s.ry, 0);
+      spot.scale.set(planeW / 1.7, planeH / 1.05, 1);
     });
+
+    if (this.sprayParticles) {
+      const active = sides[this.viewIdx] || sides[0];
+      this.sprayParticles.position.set(
+        center.x + active.x * 0.65,
+        center.y + size.y * 0.55,
+        center.z + active.z * 0.65
+      );
+    }
   },
 
   updateCameraRig(instant = false) {
