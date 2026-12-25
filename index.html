@@ -8,6 +8,11 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
   <style>
+    /* Скрываем 3D-холсты на 2D-экранах, чтобы не перекрывали новеллу и меню */
+    body:not(.mode-3d) #three-canvas,
+    body:not(.mode-3d) #fx-canvas {
+      display: none;
+    }
     /* Увеличенные спрайты и быстрое появление, чтобы не обгоняли текст */
     .vn-sprites .sprite,
     .vn-sprite {
@@ -207,5 +212,8 @@
   </section>
 
   <script src="race3d.js"></script>
+  <script src="game.js"></script>
+  <!-- Подключай chapter1.js только если он есть в репозитории и без дубля DOMContentLoaded -->
+  <!-- <script src="chapter1.js"></script> -->
 </body>
 </html>
