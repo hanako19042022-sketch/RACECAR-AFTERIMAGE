@@ -13,7 +13,6 @@ const CHAPTER_1_ASSETS = {
     trackDay: 'trackDay',           // Racetrack_day_bg.JPEG
   },
   sprites: {
-    // Замени имена файлов на свои, если они отличаются — массив сработает как fallback
     jisung: ['Jisung.PNG', 'Jisung.png', 'jisung.png'],
     minho: ['Minho.PNG', 'Minho.png', 'minho.png'],
     lian: ['Lian.PNG', 'Lian.png', 'lian.png'],
@@ -322,6 +321,10 @@ const Chapter1Runner = {
     this.sceneId = sceneId;
     this.lineIdx = 0;
     this.waitingChoice = false;
+    if (window.App?.state) {
+      window.App.state.chapter1Scene = sceneId;
+      window.App.save?.();
+    }
     window.App?.goTo?.('vn');
     this.updateStatsHUD();
     this.renderScene();
@@ -388,7 +391,6 @@ const Chapter1Runner = {
       if (scene.action) {
         if (scene.action.type === 'garage' && window.Garage) {
           window.Garage.open();
-          // Добавляем аккуратную кнопку возврата в новеллу, если её ещё нет
           let backBtn = document.getElementById('btn-garage-to-story');
           if (!backBtn) {
             backBtn = document.createElement('button');
@@ -441,6 +443,10 @@ const Chapter1Runner = {
   goNext(nextId) {
     if (!nextId) return;
     this.sceneId = nextId;
+    if (window.App?.state) {
+      window.App.state.chapter1Scene = nextId;
+      window.App.save?.();
+    }
     this.renderScene();
   },
 };
@@ -450,7 +456,6 @@ window.Chapter1Runner = Chapter1Runner;
 window.addEventListener('DOMContentLoaded', () => {
   const newGameBtn = document.getElementById('btn-new-game');
   if (newGameBtn) {
-    // Переопределяем стандартный переход на пустой экран VN
     newGameBtn.onclick = () => Chapter1Runner.start('0.1');
   }
 
