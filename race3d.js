@@ -100,13 +100,16 @@ function keepNativeMaterials(obj, liftDark = false) {
     if (!child.isMesh || !child.material) return;
     const mats = Array.isArray(child.material) ? child.material : [child.material];
     mats.forEach((m) => {
-      if ('metalness' in m && m.metalness > 0.85) m.metalness = 0.55;
-      if ('roughness' in m && m.roughness < 0.15) m.roughness = 0.25;
+      if ('metalness' in m && m.metalness > 0.72) m.metalness = 0.38;
+      if ('roughness' in m && m.roughness < 0.25) m.roughness = 0.36;
       if (liftDark && m.color && 'emissive' in m) {
         const lum = (m.color.r + m.color.g + m.color.b) / 3;
-        if (lum < 0.14) {
-          m.emissive.setHex(0x0b2e22);
-          m.emissiveIntensity = 0.55;
+        if (lum < 0.35) {
+          m.emissive.copy(m.color).multiplyScalar(0.65);
+          m.emissive.r = Math.max(m.emissive.r, 0.05);
+          m.emissive.g = Math.max(m.emissive.g, 0.22);
+          m.emissive.b = Math.max(m.emissive.b, 0.12);
+          m.emissiveIntensity = 0.85;
         }
       }
       m.needsUpdate = true;
@@ -133,14 +136,14 @@ function makeGroundTexture(isForest) {
   const g = c.getContext('2d');
 
   if (isForest) {
-    g.fillStyle = '#25382e';
+    g.fillStyle = '#1d241b';
     g.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 4200; i++) {
       const x = Math.random() * 512;
       const y = Math.random() * 512;
       const r = 1 + Math.random() * 4.5;
       const tone = Math.random();
-      g.fillStyle = tone < 0.35 ? 'rgba(22, 41, 31, 0.55)' : (tone < 0.78 ? 'rgba(58, 87, 67, 0.45)' : 'rgba(92, 112, 74, 0.32)');
+      g.fillStyle = tone < 0.35 ? 'rgba(15, 20, 14, 0.65)' : (tone < 0.78 ? 'rgba(46, 56, 39, 0.52)' : 'rgba(68, 76, 48, 0.36)');
       g.beginPath();
       g.arc(x, y, r, 0, Math.PI * 2);
       g.fill();
@@ -757,13 +760,8 @@ const Race = {
       cl.position.y = cfg.itemOffsetY;
       cl.position.z = -(cl.userData.index ?? i) * cfg.spacingZ + (cl.userData.zBias ?? 0);
       if (key === 'billboards_group') {
-        const stadiumOffset = 65;
-        const stadiumSpacing = 240;
-        const zPos = cl.position.z;
-        const mod = (((zPos + stadiumOffset) % stadiumSpacing) + stadiumSpacing) % stadiumSpacing;
-        if (mod < 78 || mod > stadiumSpacing - 78) {
-          cl.position.x = -side * (cfg.offsetX + 12);
-        }
+        // Не трогаем поворот и сторону: сдвигаем только по Z в противофазу трибунам
+        cl.position.z -= 38;
       }
       const baseYaw = cfg.faceRoad ? (side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5) : 0;
       cl.rotation.y = baseYaw + cfg.itemRotY;
@@ -1015,8 +1013,8 @@ const Race = {
     }
 
     addLayer('lamps_group', ['streetlight.glb'], 20, { itemScale: 1.6, itemRotY: 3.12, itemOffsetY: -1.4, offsetX: 7.6, spacingZ: 18, altSide: true, faceRoad: true }, 9.5);
-    addLayer('stadium_group', ['Stadium_seating.glb'], 2, { itemScale: 0.9, itemRotY: 1.57, itemOffsetY: -5.5, offsetX: 24, spacingZ: 240, altSide: true, zBias: -65, faceRoad: true }, 22);
-    addLayer('billboards_group', ['billboard.glb'], 4, { itemScale: 10.5, itemRotY: -0.03, itemOffsetY: -1.25, offsetX: 39, spacingZ: 180, altSide: true, zBias: -155, faceRoad: true }, 14);
+    addLayer('stadium_group', ['Stadium_seating.glb'], 2, { itemScale: 0.9, itemRotY: 1.57, itemOffsetY: -5.5, offsetX: 28, spacingZ: 220, altSide: true, zBias: -75, faceRoad: true }, 22);
+    addLayer('billboards_group', ['billboard.glb'], 4, { itemScale: 12, itemRotY: -0.03, itemOffsetY: -1.25, offsetX: 25, spacingZ: 220, altSide: true, zBias: -185, faceRoad: true }, 14);
     Preloader.step('Город готов');
   },
 
