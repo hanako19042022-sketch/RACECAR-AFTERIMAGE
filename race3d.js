@@ -1268,7 +1268,7 @@ const Race = {
   }
 };
 
-// --- 3D-ГАРАЖ (PNG-ТЕКСТУРЫ + «ЖИВАЯ» ПЕНА + ШЛАНГ-ЦИЛИНДР + 2D-БИЛБОРДНАЯ ВОДА) ---
+// --- 3D-ГАРАЖ (PNG-ТЕКСТУРЫ + «ЖИВАЯ» ПЕНА БЕЗ 185x БАГА + ШЛАНГ-ЦИЛИНДР + 2D-БИЛБОРДНАЯ ВОДА) ---
 const Garage = {
   views: [
     { name: 'Перед', yaw: 0 },
@@ -1282,13 +1282,12 @@ const Garage = {
   sprayParticles: null, sprayActive: false,
   holdTimer: null, holdKey: null, holdPct: 0,
 
-  // Новые ресурсы мойки
   washTextures: {},
   foamGroup: null,
   foamItems: [],
   foamMaxCount: 280,
   foamMinSpacing: 0.24,
-  foamDecayPerSec: 0, // 0 = пена держится, пока не смоешь водой
+  foamDecayPerSec: 0,
   nozzleSprite: null,
   hoseCylinder: null,
   waterGroup: null,
@@ -1333,12 +1332,7 @@ const Garage = {
 
   updateToolCursor() {
     if (!this.toolCursorEl) return;
-    if (ThreeEngine.mode !== 'garage' || !this.pointerActive) {
-      this.toolCursorEl.style.display = 'none';
-      return;
-    }
-    // Для шланга используем 3D-насадку + цилиндр, для губки/тряпки — лёгкий 2D-курсор из PNG
-    if (this.tool === 'water') {
+    if (ThreeEngine.mode !== 'garage' || !this.pointerActive || this.tool === 'water') {
       this.toolCursorEl.style.display = 'none';
       return;
     }
@@ -1404,12 +1398,11 @@ const Garage = {
     this.ensureToolCursor();
     this.bindWashPointer();
 
-    // Группа «живой» пены (синхронизируется с кузовом Камаро)
+    // Группа «живой» пены БЕЗ наследования гигантского camaro.scale
     this.foamGroup = new THREE.Group();
     ThreeEngine.scene.add(this.foamGroup);
     this.foamItems = [];
 
-    // Насадка шланга (Hosepipe.PNG)
     const nozzleMat = new THREE.SpriteMaterial({
       map: this.washTextures.hosepipe || null,
       color: this.washTextures.hosepipe ? 0xffffff : 0x2e7d5b,
@@ -1422,7 +1415,6 @@ const Garage = {
     this.nozzleSprite.visible = false;
     ThreeEngine.scene.add(this.nozzleSprite);
 
-    // Маленький тонкий цилиндр самого шланга от края экрана до насадки
     const cylGeo = new THREE.CylinderGeometry(0.032, 0.032, 1, 10, 1, true);
     const cylMat = new THREE.MeshStandardMaterial({
       color: 0x1e4d3b,
@@ -1433,7 +1425,6 @@ const Garage = {
     this.hoseCylinder.visible = false;
     ThreeEngine.scene.add(this.hoseCylinder);
 
-    // 2D-билбордный веер воды от сопла до машины (без 3D-физики)
     this.waterGroup = new THREE.Group();
     const dropTex = makeWaterBillboardTexture();
     this.waterBillboards = [];
@@ -1485,24 +1476,25 @@ const Garage = {
     this.lastFoamWorld.copy(worldPos);
     this.hasLastFoamWorld = true;
 
-    const localPos = this.camaro.worldToLocal(worldPos.clone());
+    // Координаты вокруг машины без умножения на гигантский scale (.glb)
+    const relPos = worldPos.clone().sub(this.camaro.position);
     const mat = new THREE.SpriteMaterial({
       map: this.washTextures.foam || null,
       color: 0xffffff,
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.92,
       depthWrite: false
     });
     const sp = new THREE.Sprite(mat);
-    sp.position.copy(localPos);
+    sp.position.copy(relPos);
 
-    const baseScale = 0.28 * (0.78 + Math.random() * 0.45);
+    const baseScale = THREE.MathUtils.clamp(0.22 * (0.8 + Math.random() * 0.4), 0.14, 0.32);
     sp.scale.set(baseScale, baseScale, 1);
 
     this.foamGroup.add(sp);
     this.foamItems.push({
       sprite: sp,
-      basePos: localPos.clone(),
+      basePos: relPos.clone(),
       baseScale,
       phase: Math.random() * Math.PI * 2,
       speed: 3.6 + Math.random() * 3.4,
@@ -1638,7 +1630,7 @@ const Garage = {
     if (this.foamGroup) {
       this.foamGroup.position.copy(this.camaro.position);
       this.foamGroup.rotation.copy(this.camaro.rotation);
-      this.foamGroup.scale.copy(this.camaro.scale);
+      this.foamGroup.scale.set(1, 1, 1);
     }
 
     const pad = 0.14;
@@ -1784,22 +1776,20 @@ const Garage = {
     this.updateCameraRig(false);
     this.syncDirtToCar();
 
-    // Анимация пены: пульсация + лёгкий «дрыг», без самоисчезновения пока foamDecayPerSec === 0
     for (let i = this.foamItems.length - 1; i >= 0; i--) {
       const it = this.foamItems[i];
       if (this.foamDecayPerSec > 0) {
         it.life -= this.foamDecayPerSec * dt;
       }
-      const pulse = 1 + Math.sin(timeSec * it.speed + it.phase) * 0.09;
-      const jx = Math.sin(timeSec * 20 + it.phase * 1.7) * 0.018;
-      const jy = Math.cos(timeSec * 24 + it.phase * 2.1) * 0.018;
+      const pulse = 1 + Math.sin(timeSec * it.speed + it.phase) * 0.06;
+      const jx = Math.sin(timeSec * 18 + it.phase * 1.7) * 0.012;
+      const jy = Math.cos(timeSec * 22 + it.phase * 2.1) * 0.012;
       it.sprite.position.set(it.basePos.x + jx, it.basePos.y + jy, it.basePos.z);
-      const s = it.baseScale * pulse * Math.max(0.25, it.life);
+      const s = THREE.MathUtils.clamp(it.baseScale * pulse * Math.max(0.25, it.life), 0.06, 0.38);
       it.sprite.scale.set(s, s, 1);
       it.sprite.material.opacity = Math.min(1, it.life);
     }
 
-    // Шланг-цилиндр + насадка + 2D-билбордный веер воды
     const showHose = this.tool === 'water' && this.pointerActive;
     if (this.nozzleSprite) this.nozzleSprite.visible = showHose;
     if (this.hoseCylinder) this.hoseCylinder.visible = showHose;
