@@ -151,7 +151,6 @@ function makeGroundTexture(isForest) {
   } else {
     g.fillStyle = '#111927';
     g.fillRect(0, 0, 512, 512);
-    // Плиты/сетка покрытия вдали от дороги, чтобы не было плоского синего «блюда»
     g.strokeStyle = 'rgba(71, 85, 105, 0.25)';
     g.lineWidth = 2;
     for (let i = 0; i <= 512; i += 64) {
@@ -191,6 +190,21 @@ function makeFinishBannerTexture() {
   g.textBaseline = 'middle';
   g.fillText('FINISH', 256, 65);
   return new THREE.CanvasTexture(c);
+}
+
+function makeWaterBillboardTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(235,252,255,0.96)');
+  grad.addColorStop(0.55, 'rgba(125,211,252,0.56)');
+  grad.addColorStop(1, 'rgba(125,211,252,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  if (THREE.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 const Preloader = {
@@ -481,6 +495,7 @@ const ThreeEngine = {
   scene: null, camera: null, renderer: null,
   fxCanvas: null, fxCtx: null,
   mode: 'idle', speedLines: [], shake: 0,
+  lastFrameTime: performance.now(),
 
   init() {
     const canvas = document.getElementById('three-canvas');
@@ -530,14 +545,17 @@ const ThreeEngine = {
       });
     }
 
-    const loop = () => {
+    const loop = (now) => {
       requestAnimationFrame(loop);
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) * 0.001));
+      this.lastFrameTime = now;
+
       if (this.mode === 'race') Race.update();
-      else if (this.mode === 'garage') Garage.update();
+      else if (this.mode === 'garage') Garage.update(dt, now * 0.001);
       this.drawFX();
       if (this.renderer && this.scene && this.camera) this.renderer.render(this.scene, this.camera);
     };
-    loop();
+    requestAnimationFrame(loop);
   },
 
   resize() {
@@ -609,22 +627,19 @@ const Race = {
   puzzles: 0, target: 5, hp: 3, timeLeft: 40, chaseDist: 0,
   spawnTimer: 0, timerInt: null, onEnd: null, puzzleTex: null,
 
-  // Дистанция гонки и финишная линия
   distance: 0,
-  totalDistance: 2400,   // ~ длинный раунд погони
+  totalDistance: 2400,
   finishLine: null,
   usedKrugerInRace: false,
 
-  // Буст / ускорение (ЩЕДРЫЙ SHIFT: дольше длится, быстрее откатывается)
   boostActive: false,
   boostTimer: 0,
   boostCooldown: 0,
-  boostDurationFrames: 150,  // ~2.5s при 60fps
-  boostCooldownFrames: 95,   // ~1.6s перезарядка
+  boostDurationFrames: 150,
+  boostCooldownFrames: 95,
   baseFov: 83,
   boostFov: 102,
 
-  // Умный соперник и честный удар Крюгера
   rivalLane: 1,
   rivalTargetX: 0,
   rivalSlowTimer: 0,
@@ -717,7 +732,6 @@ const Race = {
     const grp = new THREE.Group();
     const bannerTex = makeFinishBannerTexture();
 
-    // Шахматная линия прямо на асфальте
     const strip = new THREE.Mesh(
       new THREE.PlaneGeometry(16.5, 4.2),
       new THREE.MeshBasicMaterial({ map: bannerTex, side: THREE.DoubleSide })
@@ -726,7 +740,6 @@ const Race = {
     strip.position.y = 0.08;
     grp.add(strip);
 
-    // Опоры арки слева и справа
     const pillarMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x10b981, emissiveIntensity: 0.35 });
     const leftP = new THREE.Mesh(new THREE.BoxGeometry(0.9, 10.5, 0.9), pillarMat);
     leftP.position.set(-8.6, 5.25, 0);
@@ -736,7 +749,6 @@ const Race = {
     rightP.position.set(8.6, 5.25, 0);
     grp.add(rightP);
 
-    // Верхний баннер FINISH
     const topBanner = new THREE.Mesh(
       new THREE.BoxGeometry(18.2, 2.8, 0.6),
       new THREE.MeshBasicMaterial({ map: bannerTex })
@@ -760,7 +772,6 @@ const Race = {
       cl.position.y = cfg.itemOffsetY;
       cl.position.z = -(cl.userData.index ?? i) * cfg.spacingZ + (cl.userData.zBias ?? 0);
       if (key === 'billboards_group') {
-        // Не трогаем поворот и сторону: сдвигаем только по Z в противофазу трибунам
         cl.position.z -= 38;
       }
       const baseYaw = cfg.faceRoad ? (side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5) : 0;
@@ -773,7 +784,7 @@ const Race = {
     this.type = type; this.biome = biome; this.onEnd = onEnd;
     this.puzzles = 0; this.target = type === 'puzzles' ? 5 : 1;
     this.hp = 3;
-    this.timeLeft = type === 'chase' ? 80 : 50; // Больше времени на раунд
+    this.timeLeft = type === 'chase' ? 80 : 50;
     this.chaseDist = 0;
     this.distance = 0;
     this.totalDistance = type === 'chase' ? 2800 : 1800;
@@ -781,7 +792,6 @@ const Race = {
     this.finishLine = null;
     this.lane = 1; this.items = []; this.layers = {}; this.fogSprites = []; this.obstacleProtos = []; this.spawnTimer = 0;
 
-    // Сброс буста и ИИ соперника
     this.boostActive = false; this.boostTimer = 0; this.boostCooldown = 0;
     this.rivalLane = 1; this.rivalTargetX = 0; this.rivalSlowTimer = 0;
     this.rivalBoostTimer = 0; this.rivalBoostCooldown = 0; this.krugerCooldown = 0;
@@ -828,7 +838,6 @@ const Race = {
     skirt.position.set(0, -1.35, -195);
     ThreeEngine.scene.add(skirt);
 
-    // Цоколь/основание под полотном дороги, чтобы стыки с землёй не светились
     const roadBase = new THREE.Mesh(
       new THREE.BoxGeometry(17.6, 1.4, 365),
       new THREE.MeshStandardMaterial({ color: isForest ? 0x1b2821 : 0x0d1422, roughness: 0.95 })
@@ -836,7 +845,6 @@ const Race = {
     roadBase.position.set(0, -0.78, -155);
     ThreeEngine.scene.add(roadBase);
 
-    // Низкая дымка/туман вдоль обочин и горизонта для мягкого скрытия стыков
     const lowFogTex = makeFogCloudTexture(
       isForest ? 'rgba(182, 204, 191, 0.58)' : 'rgba(56, 86, 126, 0.46)',
       isForest ? 'rgba(130, 158, 142, 0.22)' : 'rgba(26, 42, 68, 0.16)'
@@ -905,7 +913,6 @@ const Race = {
         this.timeLeft--;
         setTxt('race-time', this.timeLeft);
         if (this.timeLeft <= 0) {
-          // Честное условие: победа только если реально обогнали соперника или собрали все пазлы
           const won = this.type === 'puzzles'
             ? this.puzzles >= this.target
             : (this.rival ? this.rival.position.z > this.player.position.z : false);
@@ -1040,11 +1047,10 @@ const Race = {
 
     const sideDir = this.rival.position.x >= this.player.position.x ? 1 : -1;
     this.krugerAnimTimer = 18;
-    this.rivalSlowTimer = 120; // Соперник заметно теряет скорость
+    this.rivalSlowTimer = 120;
     this.usedKrugerInRace = true;
     ThreeEngine.shake = 1.25;
 
-    // Реальный рывок Крюгера: отбрасываем соперника вбок и назад, а игрок получает короткий разгон
     this.rival.position.x += sideDir * 2.4;
     this.rival.position.z = Math.min(18, this.rival.position.z + 8.5);
     this.rival.rotation.z = -sideDir * 0.48;
@@ -1090,7 +1096,6 @@ const Race = {
   update() {
     if (!this.playing || this.paused) return;
 
-    // Буст и плавный переход камеры в широкий угол (FOV)
     if (this.boostActive) {
       this.boostTimer--;
       if (this.boostTimer <= 0) this.boostActive = false;
@@ -1110,11 +1115,9 @@ const Race = {
     }
     this.updateBoostHUD();
 
-    // Продвигаемся по трассе к финишу
     this.distance += this.speed;
     const distRemaining = this.totalDistance - this.distance;
 
-    // Показываем и двигаем реальную финишную арку на последних ~260 единицах трассы
     if (this.finishLine) {
       if (distRemaining < 260) {
         this.finishLine.visible = true;
@@ -1156,11 +1159,9 @@ const Race = {
       if (sp.position.z > 20) sp.position.z -= 320;
     });
 
-    // Физика соперника: можно реально обогнать с буста или после удара Крюгера!
     if (this.type === 'chase' && this.rival) {
       if (this.krugerCooldown > 0) this.krugerCooldown--;
 
-      // Со временем соперник начинает догонять и периодически врубает свой нитро-рывок
       const elapsedRatio = Math.min(1, this.distance / this.totalDistance);
       if (this.rivalBoostTimer > 0) {
         this.rivalBoostTimer--;
@@ -1176,7 +1177,6 @@ const Race = {
       const rdx = this.rivalTargetX - this.rival.position.x;
       this.rival.position.x += rdx * 0.085;
 
-      // Базовый темп соперника растёт к финишу + есть свой буст
       const rubberBand = elapsedRatio * 0.16;
       const rivalPace = this.rivalSlowTimer > 0
         ? 0.64
@@ -1185,7 +1185,6 @@ const Race = {
       this.rival.position.z += relZ;
       this.rival.position.z = Math.max(-24, Math.min(15, this.rival.position.z));
 
-      // Анти-сквозняк: не даём сопернику проехать сквозь корпус игрока
       const minGapZ = 6.2;
       const minGapX = 3.1;
       const dz = this.rival.position.z - this.player.position.z;
@@ -1205,7 +1204,6 @@ const Race = {
         this.rival.rotation.z *= 0.88;
       }
 
-      // Верхняя полоска в погоне = честный отрыв/обгон относительно соперника (0..100%)
       const overtakePct = Math.max(0, Math.min(100, ((this.rival.position.z + 14.5) / 28) * 100));
       this.chaseDist = overtakePct;
       const bar = document.getElementById('chase-progress');
@@ -1214,7 +1212,6 @@ const Race = {
       this.updateKrugerHUD();
     }
 
-    // Проверка пересечения финишной линии — ПОБЕДА только если ты реально впереди соперника!
     if (this.distance >= this.totalDistance) {
       if (this.type === 'chase') {
         const isAhead = this.rival ? (this.rival.position.z > this.player.position.z) : true;
@@ -1226,7 +1223,6 @@ const Race = {
       return;
     }
 
-    // В сборе пазлов — свой плотный ритм спавна, в погоне — реже и без спавна у финиша
     const spawnInterval = this.type === 'chase' ? 68 : 26;
     const canSpawn = this.type === 'chase' ? (distRemaining > 180) : true;
     if (canSpawn) {
@@ -1272,7 +1268,7 @@ const Race = {
   }
 };
 
-// --- 3D-ГАРАЖ ---
+// --- 3D-ГАРАЖ (PNG-ТЕКСТУРЫ + «ЖИВАЯ» ПЕНА + ШЛАНГ-ЦИЛИНДР + 2D-БИЛБОРДНАЯ ВОДА) ---
 const Garage = {
   views: [
     { name: 'Перед', yaw: 0 },
@@ -1282,8 +1278,260 @@ const Garage = {
   ],
   rig: { distance: 6.2, height: 1.8, targetY: -0.2, fov: 78 },
   pivot: null, dirtGroup: null,
-  viewIdx: 0, tool: 'foam', camaro: null, dirtSpots: [], sprayParticles: null, sprayActive: false,
+  viewIdx: 0, tool: 'foam', camaro: null, dirtSpots: [],
+  sprayParticles: null, sprayActive: false,
   holdTimer: null, holdKey: null, holdPct: 0,
+
+  // Новые ресурсы мойки
+  washTextures: {},
+  foamGroup: null,
+  foamItems: [],
+  foamMaxCount: 280,
+  foamMinSpacing: 0.24,
+  foamDecayPerSec: 0, // 0 = пена держится, пока не смоешь водой
+  nozzleSprite: null,
+  hoseCylinder: null,
+  waterGroup: null,
+  waterBillboards: [],
+  raycaster: new THREE.Raycaster(),
+  pointerNDC: new THREE.Vector2(0.55, -0.55),
+  pointerActive: false,
+  pointerDown: false,
+  lastFoamWorld: new THREE.Vector3(),
+  hasLastFoamWorld: false,
+  toolCursorEl: null,
+  _inputBound: false,
+
+  loadWashTextures() {
+    const defs = [
+      ['foam', ['Foam.PNG', 'foam.png']],
+      ['sponge', ['Sponge.PNG', 'sponge.png']],
+      ['rag', ['Rag.PNG', 'rag.png']],
+      ['hosepipe', ['Hosepipe.PNG', 'hosepipe.png']]
+    ];
+    defs.forEach(([key, files]) => {
+      loadTextureSmart(files, (tex) => {
+        this.washTextures[key] = tex;
+        if (key === 'hosepipe' && this.nozzleSprite) {
+          this.nozzleSprite.material.map = tex;
+          this.nozzleSprite.material.color.setHex(0xffffff);
+          this.nozzleSprite.material.needsUpdate = true;
+        }
+        this.updateToolCursor();
+      });
+    });
+  },
+
+  ensureToolCursor() {
+    if (this.toolCursorEl) return;
+    const el = document.createElement('img');
+    el.id = 'garage-tool-cursor';
+    el.style.cssText = 'position:fixed;width:76px;height:76px;object-fit:contain;pointer-events:none;z-index:95;display:none;transform:translate(-35%,-35%);filter:drop-shadow(0 6px 12px rgba(0,0,0,0.55));';
+    document.body.appendChild(el);
+    this.toolCursorEl = el;
+  },
+
+  updateToolCursor() {
+    if (!this.toolCursorEl) return;
+    if (ThreeEngine.mode !== 'garage' || !this.pointerActive) {
+      this.toolCursorEl.style.display = 'none';
+      return;
+    }
+    // Для шланга используем 3D-насадку + цилиндр, для губки/тряпки — лёгкий 2D-курсор из PNG
+    if (this.tool === 'water') {
+      this.toolCursorEl.style.display = 'none';
+      return;
+    }
+    const tex = this.washTextures[this.tool];
+    const src = tex?.image?.currentSrc || tex?.image?.src;
+    if (src) {
+      this.toolCursorEl.src = src;
+      this.toolCursorEl.style.display = 'block';
+    } else {
+      this.toolCursorEl.style.display = 'none';
+    }
+  },
+
+  bindWashPointer() {
+    if (this._inputBound) return;
+    const dom = ThreeEngine.renderer?.domElement;
+    if (!dom) return;
+    this._inputBound = true;
+
+    const updateFromEvent = (e) => {
+      const rect = dom.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      const y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      this.pointerNDC.set(x, y);
+      this.pointerActive = true;
+      if (this.toolCursorEl) {
+        this.toolCursorEl.style.left = `${e.clientX}px`;
+        this.toolCursorEl.style.top = `${e.clientY}px`;
+      }
+      this.updateToolCursor();
+    };
+
+    dom.addEventListener('pointermove', (e) => {
+      updateFromEvent(e);
+      if (this.pointerDown && ThreeEngine.mode === 'garage') {
+        this.scrub();
+      }
+    });
+
+    dom.addEventListener('pointerdown', (e) => {
+      updateFromEvent(e);
+      this.pointerDown = true;
+      this.hasLastFoamWorld = false;
+      if (ThreeEngine.mode === 'garage') {
+        this.scrub();
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      this.pointerDown = false;
+      this.hasLastFoamWorld = false;
+    });
+
+    dom.addEventListener('pointerleave', () => {
+      this.pointerActive = false;
+      this.pointerDown = false;
+      this.updateToolCursor();
+    });
+  },
+
+  initWashRig() {
+    this.loadWashTextures();
+    this.ensureToolCursor();
+    this.bindWashPointer();
+
+    // Группа «живой» пены (синхронизируется с кузовом Камаро)
+    this.foamGroup = new THREE.Group();
+    ThreeEngine.scene.add(this.foamGroup);
+    this.foamItems = [];
+
+    // Насадка шланга (Hosepipe.PNG)
+    const nozzleMat = new THREE.SpriteMaterial({
+      map: this.washTextures.hosepipe || null,
+      color: this.washTextures.hosepipe ? 0xffffff : 0x2e7d5b,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    });
+    this.nozzleSprite = new THREE.Sprite(nozzleMat);
+    this.nozzleSprite.scale.set(0.72, 0.72, 1);
+    this.nozzleSprite.visible = false;
+    ThreeEngine.scene.add(this.nozzleSprite);
+
+    // Маленький тонкий цилиндр самого шланга от края экрана до насадки
+    const cylGeo = new THREE.CylinderGeometry(0.032, 0.032, 1, 10, 1, true);
+    const cylMat = new THREE.MeshStandardMaterial({
+      color: 0x1e4d3b,
+      roughness: 0.65,
+      metalness: 0.08
+    });
+    this.hoseCylinder = new THREE.Mesh(cylGeo, cylMat);
+    this.hoseCylinder.visible = false;
+    ThreeEngine.scene.add(this.hoseCylinder);
+
+    // 2D-билбордный веер воды от сопла до машины (без 3D-физики)
+    this.waterGroup = new THREE.Group();
+    const dropTex = makeWaterBillboardTexture();
+    this.waterBillboards = [];
+    for (let i = 0; i < 30; i++) {
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: dropTex,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        })
+      );
+      sp.visible = false;
+      this.waterGroup.add(sp);
+      this.waterBillboards.push({
+        sprite: sp,
+        t: i / 30,
+        angle: (Math.random() - 0.5) * Math.PI * 2,
+        spreadRatio: Math.random()
+      });
+    }
+    ThreeEngine.scene.add(this.waterGroup);
+  },
+
+  getCarHitPoint(fallbackDist = 4.6) {
+    this.raycaster.setFromCamera(this.pointerNDC, ThreeEngine.camera);
+    if (this.camaro) {
+      const hits = this.raycaster.intersectObject(this.camaro, true);
+      if (hits.length > 0) {
+        const normal = hits[0].face?.normal || new THREE.Vector3(0, 1, 0);
+        return hits[0].point.clone().addScaledVector(normal, 0.08);
+      }
+    }
+    const spot = this.dirtSpots[this.viewIdx];
+    if (spot) {
+      const wp = new THREE.Vector3();
+      spot.getWorldPosition(wp);
+      return wp;
+    }
+    const out = new THREE.Vector3();
+    this.raycaster.ray.at(fallbackDist, out);
+    return out;
+  },
+
+  spawnFoamAtWorld(worldPos) {
+    if (!this.foamGroup || !this.camaro) return;
+    if (this.hasLastFoamWorld && worldPos.distanceTo(this.lastFoamWorld) < this.foamMinSpacing) return;
+    this.lastFoamWorld.copy(worldPos);
+    this.hasLastFoamWorld = true;
+
+    const localPos = this.camaro.worldToLocal(worldPos.clone());
+    const mat = new THREE.SpriteMaterial({
+      map: this.washTextures.foam || null,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.position.copy(localPos);
+
+    const baseScale = 0.28 * (0.78 + Math.random() * 0.45);
+    sp.scale.set(baseScale, baseScale, 1);
+
+    this.foamGroup.add(sp);
+    this.foamItems.push({
+      sprite: sp,
+      basePos: localPos.clone(),
+      baseScale,
+      phase: Math.random() * Math.PI * 2,
+      speed: 3.6 + Math.random() * 3.4,
+      life: 1.0
+    });
+
+    if (this.foamItems.length > this.foamMaxCount) {
+      const oldest = this.foamItems.shift();
+      this.foamGroup.remove(oldest.sprite);
+      oldest.sprite.material.dispose();
+    }
+  },
+
+  washFoamNearWorld(worldPos, radius = 1.25, amount = 0.28) {
+    if (!this.foamGroup) return;
+    const tmp = new THREE.Vector3();
+    for (let i = this.foamItems.length - 1; i >= 0; i--) {
+      const item = this.foamItems[i];
+      item.sprite.getWorldPosition(tmp);
+      if (tmp.distanceTo(worldPos) <= radius) {
+        item.life -= amount;
+        if (item.life <= 0.05) {
+          this.foamGroup.remove(item.sprite);
+          item.sprite.material.dispose();
+          this.foamItems.splice(i, 1);
+        }
+      }
+    }
+  },
 
   open() {
     const pauseBtn = document.getElementById('btn-pause-race');
@@ -1347,6 +1595,7 @@ const Garage = {
     this.sprayParticles.visible = false;
     ThreeEngine.scene.add(this.sprayParticles);
 
+    this.initWashRig();
     this.updateCameraRig(true);
     this.updateUI();
     App?.goTo?.('garage-hud');
@@ -1385,6 +1634,12 @@ const Garage = {
 
     this.dirtGroup.position.copy(center);
     this.dirtGroup.rotation.set(0, this.camaro.rotation.y || 0, 0);
+
+    if (this.foamGroup) {
+      this.foamGroup.position.copy(this.camaro.position);
+      this.foamGroup.rotation.copy(this.camaro.rotation);
+      this.foamGroup.scale.copy(this.camaro.scale);
+    }
 
     const pad = 0.14;
     const hx = size.x * 0.5 + pad;
@@ -1449,15 +1704,35 @@ const Garage = {
 
   prevView() { this.viewIdx = (this.viewIdx + 3) % 4; this.updateUI(); },
   nextView() { this.viewIdx = (this.viewIdx + 1) % 4; this.updateUI(); },
-  setTool(t) { this.tool = t; document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === t)); },
+  setTool(t) {
+    this.tool = t;
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+    this.updateToolCursor();
+  },
   scrub() {
     if (ThreeEngine.mode !== 'garage' || !App?.state?.dirt) return;
     const i = this.viewIdx;
-    const delta = this.tool === 'water' ? 6 : this.tool === 'foam' ? 4 : 3;
-    App.state.dirt[i] = Math.max(0, App.state.dirt[i] - delta);
+    const hitPos = this.getCarHitPoint(4.6);
+
+    if (this.tool === 'foam' || this.tool === 'sponge') {
+      this.spawnFoamAtWorld(hitPos);
+      if (this.tool === 'sponge') {
+        App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 3);
+      }
+    } else if (this.tool === 'water') {
+      App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 6);
+      this.washFoamNearWorld(hitPos, 1.35, 0.26);
+      this.sprayActive = true;
+      clearTimeout(this._sp);
+      this._sp = setTimeout(() => { this.sprayActive = false; }, 260);
+    } else {
+      App.state.dirt[i] = Math.max(0, App.state.dirt[i] - 3);
+      this.washFoamNearWorld(hitPos, 0.85, 0.12);
+    }
+
     if (this.dirtSpots[i]) this.dirtSpots[i].material.opacity = (App.state.dirt[i] / 100) * 0.9;
-    if (this.tool === 'water') { this.sprayActive = true; clearTimeout(this._sp); this._sp = setTimeout(() => { this.sprayActive = false; }, 260); }
-    App.save?.(); this.updateUI();
+    App.save?.();
+    this.updateUI();
   },
   startHold(key) {
     this.holdKey = key; this.holdPct = 0; clearInterval(this.holdTimer);
@@ -1504,10 +1779,73 @@ const Garage = {
     setTxt('chk-brakes', st.checks.brakes);
     setTxt('chk-tires', st.checks.tires);
   },
-  update() {
+  update(dt = 0.016, timeSec = performance.now() * 0.001) {
     if (SceneEditor.open) return;
     this.updateCameraRig(false);
     this.syncDirtToCar();
+
+    // Анимация пены: пульсация + лёгкий «дрыг», без самоисчезновения пока foamDecayPerSec === 0
+    for (let i = this.foamItems.length - 1; i >= 0; i--) {
+      const it = this.foamItems[i];
+      if (this.foamDecayPerSec > 0) {
+        it.life -= this.foamDecayPerSec * dt;
+      }
+      const pulse = 1 + Math.sin(timeSec * it.speed + it.phase) * 0.09;
+      const jx = Math.sin(timeSec * 20 + it.phase * 1.7) * 0.018;
+      const jy = Math.cos(timeSec * 24 + it.phase * 2.1) * 0.018;
+      it.sprite.position.set(it.basePos.x + jx, it.basePos.y + jy, it.basePos.z);
+      const s = it.baseScale * pulse * Math.max(0.25, it.life);
+      it.sprite.scale.set(s, s, 1);
+      it.sprite.material.opacity = Math.min(1, it.life);
+    }
+
+    // Шланг-цилиндр + насадка + 2D-билбордный веер воды
+    const showHose = this.tool === 'water' && this.pointerActive;
+    if (this.nozzleSprite) this.nozzleSprite.visible = showHose;
+    if (this.hoseCylinder) this.hoseCylinder.visible = showHose;
+    this.waterBillboards.forEach((d) => { d.sprite.visible = false; });
+
+    if (showHose && this.nozzleSprite && this.hoseCylinder) {
+      const hitPos = this.getCarHitPoint(4.6);
+      const toCam = ThreeEngine.camera.position.clone().sub(hitPos).normalize();
+      const nozzlePos = hitPos.clone().addScaledVector(toCam, 1.35);
+      this.nozzleSprite.position.copy(nozzlePos);
+
+      const edgeWorld = new THREE.Vector3(0.94, -0.94, 0.65).unproject(ThreeEngine.camera);
+      const hoseDir = nozzlePos.clone().sub(edgeWorld);
+      const hoseLen = Math.max(0.01, hoseDir.length());
+      this.hoseCylinder.position.copy(edgeWorld).addScaledVector(hoseDir, 0.5);
+      this.hoseCylinder.scale.set(1, hoseLen, 1);
+      this.hoseCylinder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), hoseDir.clone().normalize());
+
+      if (this.sprayActive || this.pointerDown) {
+        const sprayDir = hitPos.clone().sub(nozzlePos);
+        const sprayLen = Math.max(0.2, sprayDir.length());
+        const normDir = sprayDir.clone().normalize();
+        const upRef = Math.abs(normDir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+        const right = normDir.clone().cross(upRef).normalize();
+        const up = right.clone().cross(normDir).normalize();
+
+        for (const d of this.waterBillboards) {
+          d.t = (d.t + dt * 2.8) % 1;
+          const spread = 0.04 + d.t * 0.45;
+          const ang = d.angle + timeSec * 7;
+          const rad = d.spreadRatio * spread;
+          const pos = nozzlePos
+            .clone()
+            .addScaledVector(normDir, d.t * sprayLen)
+            .addScaledVector(right, Math.cos(ang) * rad)
+            .addScaledVector(up, Math.sin(ang) * rad);
+          d.sprite.visible = true;
+          d.sprite.position.copy(pos);
+          const sz = 0.14 + d.t * 0.44;
+          d.sprite.scale.set(sz, sz, 1);
+          d.sprite.material.opacity = (1 - d.t * 0.65) * 0.84;
+        }
+        this.washFoamNearWorld(hitPos, 1.3, dt * 1.6);
+      }
+    }
+
     if (this.sprayParticles) {
       this.sprayParticles.visible = this.sprayActive;
       if (this.sprayActive) {
