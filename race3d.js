@@ -710,10 +710,10 @@ const Race = {
     this.type = type; this.biome = biome; this.onEnd = onEnd;
     this.puzzles = 0; this.target = type === 'puzzles' ? 5 : 1;
     this.hp = 3;
-    this.timeLeft = type === 'chase' ? 65 : 50; // Больше времени на раунд
+    this.timeLeft = type === 'chase' ? 80 : 50; // Больше времени на раунд
     this.chaseDist = 0;
     this.distance = 0;
-    this.totalDistance = type === 'chase' ? 2400 : 1800;
+    this.totalDistance = type === 'chase' ? 2800 : 1800;
     this.usedKrugerInRace = false;
     this.finishLine = null;
     this.lane = 1; this.items = []; this.layers = {}; this.fogSprites = []; this.obstacleProtos = []; this.spawnTimer = 0;
@@ -945,14 +945,16 @@ const Race = {
     this.usedKrugerInRace = true;
     ThreeEngine.shake = 1.25;
 
-    // Отталкиваем соперника вбок и НАЗАД относительно игрока — реальная возможность обогнать!
-    this.rival.position.x += sideDir * 2.1;
-    this.rival.position.z += 5.5;
-    this.rival.rotation.z = -sideDir * 0.42;
+    // Реальный рывок Крюгера: отбрасываем соперника вбок и назад, а игрок получает короткий разгон
+    this.rival.position.x += sideDir * 2.4;
+    this.rival.position.z = Math.min(18, this.rival.position.z + 8.5);
+    this.rival.rotation.z = -sideDir * 0.48;
     this.player.position.x -= sideDir * 0.45;
-    this.speed = Math.max(0.85, this.speed * 0.94);
+    this.speed = Math.min(1.95, this.speed + 0.35);
+    this.boostActive = true;
+    this.boostTimer = Math.max(this.boostTimer, 75);
 
-    this.showRadio('Щёлк… [помеха]: «Красиво! Жми газ, обходи его!»', true);
+    this.showRadio('Щёлк… [помеха]: «Красиво! Вперёд, до финиша!»', true);
   },
 
   spawnItem() {
@@ -1010,15 +1012,11 @@ const Race = {
 
     // Продвигаемся по трассе к финишу
     this.distance += this.speed;
-    const progress = Math.min(100, (this.distance / this.totalDistance) * 100);
-    this.chaseDist = progress;
-    const bar = document.getElementById('chase-progress');
-    if (bar && this.type === 'chase') bar.style.width = progress + '%';
-
-    // Показываем и двигаем реальную финишную арку на последних ~220 единицах трассы
     const distRemaining = this.totalDistance - this.distance;
+
+    // Показываем и двигаем реальную финишную арку на последних ~260 единицах трассы
     if (this.finishLine) {
-      if (distRemaining < 220) {
+      if (distRemaining < 260) {
         this.finishLine.visible = true;
         this.finishLine.position.z = -distRemaining;
       } else {
@@ -1064,17 +1062,23 @@ const Race = {
       const rdx = this.rivalTargetX - this.rival.position.x;
       this.rival.position.x += rdx * 0.075;
 
-      // Относительная скорость: если игрок быстрее — соперник уходит назад (+Z, за спину игрока!)
-      const rivalPace = this.rivalSlowTimer > 0 ? 0.78 : 1.04;
-      const relZ = (this.speed - rivalPace) * 0.45;
+      // Относительная скорость: на бусте или после Крюгера соперник реально уходит назад (+Z)
+      const rivalPace = this.rivalSlowTimer > 0 ? 0.62 : (this.boostActive ? 0.92 : 1.05);
+      const relZ = (this.speed - rivalPace) * 0.65;
       this.rival.position.z += relZ;
-      this.rival.position.z = Math.max(-28, Math.min(18, this.rival.position.z));
+      this.rival.position.z = Math.max(-24, Math.min(16, this.rival.position.z));
 
       if (this.rivalSlowTimer > 0) {
         this.rivalSlowTimer--;
       } else {
         this.rival.rotation.z *= 0.88;
       }
+
+      // Верхняя полоска в погоне = честный отрыв/обгон относительно соперника (0..100%)
+      const overtakePct = Math.max(0, Math.min(100, ((this.rival.position.z + 14.5) / 28) * 100));
+      this.chaseDist = overtakePct;
+      const bar = document.getElementById('chase-progress');
+      if (bar) bar.style.width = overtakePct.toFixed(1) + '%';
 
       this.updateKrugerHUD();
     }
