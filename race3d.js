@@ -127,6 +127,48 @@ function makeFogCloudTexture(rgbaCenter = 'rgba(205,220,235,0.65)', rgbaMid = 'r
   return new THREE.CanvasTexture(c);
 }
 
+function makeGroundTexture(isForest) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+
+  if (isForest) {
+    g.fillStyle = '#25382e';
+    g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 4200; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const r = 1 + Math.random() * 4.5;
+      const tone = Math.random();
+      g.fillStyle = tone < 0.35 ? 'rgba(22, 41, 31, 0.55)' : (tone < 0.78 ? 'rgba(58, 87, 67, 0.45)' : 'rgba(92, 112, 74, 0.32)');
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+  } else {
+    g.fillStyle = '#111927';
+    g.fillRect(0, 0, 512, 512);
+    // Плиты/сетка покрытия вдали от дороги, чтобы не было плоского синего «блюда»
+    g.strokeStyle = 'rgba(71, 85, 105, 0.25)';
+    g.lineWidth = 2;
+    for (let i = 0; i <= 512; i += 64) {
+      g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 512); g.stroke();
+      g.beginPath(); g.moveTo(0, i); g.lineTo(512, i); g.stroke();
+    }
+    for (let i = 0; i < 1800; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(15, 23, 42, 0.45)' : 'rgba(51, 65, 85, 0.22)';
+      g.fillRect(x, y, 3, 3);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 22);
+  return tex;
+}
+
 function makeFinishBannerTexture() {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 128;
@@ -714,6 +756,15 @@ const Race = {
       cl.position.x = side * cfg.offsetX;
       cl.position.y = cfg.itemOffsetY;
       cl.position.z = -(cl.userData.index ?? i) * cfg.spacingZ + (cl.userData.zBias ?? 0);
+      if (key === 'billboards_group') {
+        const stadiumOffset = 65;
+        const stadiumSpacing = 240;
+        const zPos = cl.position.z;
+        const mod = (((zPos + stadiumOffset) % stadiumSpacing) + stadiumSpacing) % stadiumSpacing;
+        if (mod < 78 || mod > stadiumSpacing - 78) {
+          cl.position.x = -side * (cfg.offsetX + 12);
+        }
+      }
       const baseYaw = cfg.faceRoad ? (side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5) : 0;
       cl.rotation.y = baseYaw + cfg.itemRotY;
     });
@@ -770,9 +821,43 @@ const Race = {
     road.rotation.x = -Math.PI / 2; road.position.z = -155;
     ThreeEngine.scene.add(road);
 
-    const skirt = new THREE.Mesh(new THREE.PlaneGeometry(280, 440), new THREE.MeshBasicMaterial({ color: fogColor }));
-    skirt.rotation.x = -Math.PI / 2; skirt.position.set(0, -1.6, -165);
+    const groundTex = makeGroundTexture(isForest);
+    const skirt = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, 520),
+      new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.96, metalness: 0.04 })
+    );
+    skirt.rotation.x = -Math.PI / 2;
+    skirt.position.set(0, -1.35, -195);
     ThreeEngine.scene.add(skirt);
+
+    // Цоколь/основание под полотном дороги, чтобы стыки с землёй не светились
+    const roadBase = new THREE.Mesh(
+      new THREE.BoxGeometry(17.6, 1.4, 365),
+      new THREE.MeshStandardMaterial({ color: isForest ? 0x1b2821 : 0x0d1422, roughness: 0.95 })
+    );
+    roadBase.position.set(0, -0.78, -155);
+    ThreeEngine.scene.add(roadBase);
+
+    // Низкая дымка/туман вдоль обочин и горизонта для мягкого скрытия стыков
+    const lowFogTex = makeFogCloudTexture(
+      isForest ? 'rgba(182, 204, 191, 0.58)' : 'rgba(56, 86, 126, 0.46)',
+      isForest ? 'rgba(130, 158, 142, 0.22)' : 'rgba(26, 42, 68, 0.16)'
+    );
+    for (let i = 0; i < 28; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const band = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: lowFogTex,
+          transparent: true,
+          opacity: isForest ? 0.52 : 0.42,
+          depthWrite: false
+        })
+      );
+      band.position.set(side * (24 + (i % 4) * 16), 0.4 + (i % 2) * 0.8, -i * 14);
+      band.scale.set(78, 12, 1);
+      ThreeEngine.scene.add(band);
+      this.fogSprites.push(band);
+    }
 
     this.buildFogCurtain(isForest);
     this.buildFinishLine();
@@ -930,8 +1015,8 @@ const Race = {
     }
 
     addLayer('lamps_group', ['streetlight.glb'], 20, { itemScale: 1.6, itemRotY: 3.12, itemOffsetY: -1.4, offsetX: 7.6, spacingZ: 18, altSide: true, faceRoad: true }, 9.5);
-    addLayer('billboards_group', ['billboard.glb'], 5, { itemScale: 12, itemRotY: -0.03, itemOffsetY: -1.25, offsetX: 23, spacingZ: 120, altSide: true, zBias: -45, faceRoad: true }, 14);
-    addLayer('stadium_group', ['Stadium_seating.glb'], 2, { itemScale: 0.9, itemRotY: 1.57, itemOffsetY: -5.5, offsetX: 28, spacingZ: 180, altSide: true, zBias: -80, faceRoad: true }, 22);
+    addLayer('stadium_group', ['Stadium_seating.glb'], 2, { itemScale: 0.9, itemRotY: 1.57, itemOffsetY: -5.5, offsetX: 24, spacingZ: 240, altSide: true, zBias: -65, faceRoad: true }, 22);
+    addLayer('billboards_group', ['billboard.glb'], 4, { itemScale: 10.5, itemRotY: -0.03, itemOffsetY: -1.25, offsetX: 39, spacingZ: 180, altSide: true, zBias: -155, faceRoad: true }, 14);
     Preloader.step('Город готов');
   },
 
