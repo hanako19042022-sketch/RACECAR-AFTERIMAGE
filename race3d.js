@@ -1,8 +1,16 @@
-// --- 3D-ДВИЖОК: ФИНАЛЬНАЯ БАЗА + ЧЕСТНАЯ ПОГОНЯ + ФИНИШНАЯ ЛИНИЯ + БЫСТРЫЙ ШИФТ + МОЙКА + СВЕТ ---
+// --- 3D-ДВИЖОК + НОВЕЛЛА (БЫСТРЫЕ СПРАЙТЫ + НОВЫЕ ФОНЫ + БЕЗ game.js) ---
 const loader = new THREE.GLTFLoader();
 const texLoader = new THREE.TextureLoader();
 const ASSET_BASE = '';
 const ASSET_CANDIDATES_PREFIX = ['', 'assets/'];
+
+const BG_ASSETS = {
+  hospitalRoom: ['Hospital_room_bg.JPEG', 'Hospital_room_bg.jpeg', 'Hospital_room_bg.jpg'],
+  hospital: ['Hospital_bg.JPEG', 'Hospital_bg.jpeg', 'Hospital_bg.jpg'],
+  garage: ['Garage_bg.JPEG', 'Garage_bg.jpeg', 'Garage_bg.jpg'],
+  trackNight: ['Racetrack_night_bg.JPEG', 'Night_racing_bg.JPEG', 'Racetrack_night_bg.jpg'],
+  trackDay: ['Racetrack_day_bg.JPEG', 'Racetrack_day_bg.jpeg', 'Racetrack_day_bg.jpg']
+};
 
 const BASE_OVERRIDES = {
   camaro: { x: -2, y: -0.5, z: 0, ry: 0, s: 185.799 },
@@ -119,7 +127,6 @@ function keepNativeMaterials(obj, liftDark = false, envIntensity = 1.05) {
   });
 }
 
-// Карта отражений (PMREM) с «софтбоксами» для живых бликов на лаке без внешних HDR
 function applyStudioEnvMap(scene, renderer, topHex, midHex, botHex, boxColor = 'rgba(255,255,255,0.52)') {
   if (!renderer || typeof THREE.PMREMGenerator !== 'function') return null;
   if (scene._envRT && typeof scene._envRT.dispose === 'function') {
@@ -568,6 +575,9 @@ const ThreeEngine = {
         if (Race.type !== 'chase') return;
         e.preventDefault();
         Race.triggerBoost();
+      } else if (e.code === 'Space' && Race.type === 'chase') {
+        e.preventDefault();
+        Race.krugerStrike();
       }
     });
 
@@ -984,7 +994,7 @@ const Race = {
     });
 
     loadTextureSmart(
-      isForest ? ['Forest_racing_bg.JPEG', 'Forest_racing_bg.jpeg'] : ['Night_racing_bg.JPEG', 'Night_racing_bg.jpeg'],
+      isForest ? ['Forest_racing_bg.JPEG', ...BG_ASSETS.trackDay] : BG_ASSETS.trackNight,
       (tex) => { ThreeEngine.scene.background = tex; Preloader.step('Фон загружен'); },
       () => { ThreeEngine.scene.background = new THREE.Color(fogColor); Preloader.step('Фон (запасной)'); }
     );
@@ -1330,7 +1340,7 @@ const Race = {
   }
 };
 
-// --- 3D-ГАРАЖ (студийный свет + PMREM + Sponge курсор + Rag/Wipe + AFK-лейка) ---
+// --- 3D-ГАРАЖ ---
 const Garage = {
   views: [
     { name: 'Перед', yaw: 0 },
@@ -1604,9 +1614,14 @@ const Garage = {
 
     ThreeEngine.clearScene();
     ThreeEngine.mode = 'garage';
-    ThreeEngine.scene.background = new THREE.Color(0x0b0f19);
     ThreeEngine.scene.fog = new THREE.FogExp2(0x0b0f19, 0.024);
     ThreeEngine.renderer.toneMappingExposure = 1.18;
+
+    loadTextureSmart(
+      BG_ASSETS.garage,
+      (tex) => { ThreeEngine.scene.background = tex; },
+      () => { ThreeEngine.scene.background = new THREE.Color(0x0b0f19); }
+    );
 
     applyStudioEnvMap(
       ThreeEngine.scene,
@@ -1956,3 +1971,122 @@ const Garage = {
     }
   }
 };
+
+// --- ХЕЛПЕР БЫСТРЫХ СПРАЙТОВ И ФОНОВ НОВЕЛЛЫ ---
+const VN = {
+  setBackground(keyOrCandidates) {
+    const bg = document.getElementById('vn-bg');
+    if (!bg) return;
+    const candidates = typeof keyOrCandidates === 'string' && BG_ASSETS[keyOrCandidates]
+      ? BG_ASSETS[keyOrCandidates]
+      : (Array.isArray(keyOrCandidates) ? keyOrCandidates : [keyOrCandidates]);
+    const list = expandAssetCandidates(candidates);
+    let idx = 0;
+    const tryNext = () => {
+      if (idx >= list.length) return;
+      const url = assetUrl(list[idx++]);
+      const probe = new Image();
+      probe.onload = () => { bg.style.backgroundImage = `url("${url}")`; };
+      probe.onerror = tryNext;
+      probe.src = url;
+    };
+    tryNext();
+  },
+
+  setSprite(slotId, candidates) {
+    const img = document.getElementById(slotId);
+    if (!img) return;
+    if (!candidates) {
+      img.style.transition = 'none';
+      img.classList.remove('visible');
+      img.removeAttribute('src');
+      return;
+    }
+    const list = expandAssetCandidates(candidates);
+    let idx = 0;
+    img.style.transition = 'none';
+    img.classList.remove('visible');
+
+    const tryNext = () => {
+      if (idx >= list.length) {
+        img.removeAttribute('src');
+        return;
+      }
+      const url = assetUrl(list[idx++]);
+      img.onerror = tryNext;
+      img.onload = () => {
+        img.onerror = null;
+        void img.offsetWidth;
+        img.style.transition = 'opacity 0.12s ease-out, transform 0.14s ease-out';
+        img.classList.add('visible');
+      };
+      img.src = url;
+    };
+    tryNext();
+  },
+
+  showSprites({ left = null, center = null, right = null } = {}) {
+    this.setSprite('sprite-left', left);
+    this.setSprite('sprite-center', center);
+    this.setSprite('sprite-right', right);
+  }
+};
+
+// --- БЕЗОПАСНЫЙ КАРКАС App (без game.js) ---
+if (!window.App) {
+  window.App = {
+    state: {
+      honesty: 50,
+      bond: 50,
+      care: 50,
+      dirt: [60, 60, 60, 60],
+      checks: { oil: 80, brakes: 75, tires: 90 }
+    },
+    goTo(screenName) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      const el = document.getElementById(`screen-${screenName}`);
+      if (el) el.classList.add('active');
+      if (screenName !== 'race-hud' && screenName !== 'garage-hud') {
+        SceneEditor.setButtonVisible(false);
+        const p = document.getElementById('btn-pause-race');
+        if (p) p.style.display = 'none';
+      }
+    },
+    save() {
+      try { localStorage.setItem('racecar_app_state', JSON.stringify(this.state)); } catch (_) {}
+    },
+    sendFeedback() {
+      const inp = document.getElementById('feedback-input');
+      const st = document.getElementById('feedback-status');
+      const text = inp?.value?.trim() || '';
+      try {
+        const list = JSON.parse(localStorage.getItem('racecar_feedback_local') || '[]');
+        list.push({ text, ts: Date.now() });
+        localStorage.setItem('racecar_feedback_local', JSON.stringify(list));
+      } catch (_) {}
+      if (st) st.textContent = 'Сохранено локально (подключи Google Apps Script URL в race3d.js).';
+    }
+  };
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  ThreeEngine.init();
+
+  const byId = (id) => document.getElementById(id);
+  byId('btn-open-garage')?.addEventListener('click', () => Garage.open());
+  byId('btn-quick-race')?.addEventListener('click', () => Race.start({ type: 'puzzles', biome: 'night' }));
+  byId('btn-quick-chase')?.addEventListener('click', () => Race.start({ type: 'chase', biome: 'night' }));
+  byId('btn-new-game')?.addEventListener('click', () => {
+    VN.setBackground('hospital');
+    App.goTo('vn');
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (ThreeEngine.mode !== 'race' || !Race.playing || Race.paused) return;
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      Race.lane = Math.max(0, Race.lane - 1);
+    } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+      Race.lane = Math.min(2, Race.lane + 1);
+    }
+  });
+});
