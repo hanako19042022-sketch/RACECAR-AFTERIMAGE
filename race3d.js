@@ -582,6 +582,9 @@ const Race = {
   rivalLane: 1,
   rivalTargetX: 0,
   rivalSlowTimer: 0,
+  rivalBoostTimer: 0,
+  rivalBoostCooldown: 0,
+  krugerCooldown: 0,
   krugerAnimTimer: 0,
   krugerReady: false,
 
@@ -604,9 +607,10 @@ const Race = {
 
   canKrugerStrike() {
     if (!this.playing || this.paused || this.type !== 'chase' || !this.rival || !this.player) return false;
+    if (this.krugerCooldown > 0) return false;
     const dz = Math.abs(this.rival.position.z - this.player.position.z);
     const dx = Math.abs(this.rival.position.x - this.player.position.x);
-    return dz < 14.5 && dx < 7.5;
+    return dz < 13.5 && dx < 6.8;
   },
 
   updateKrugerHUD() {
@@ -616,7 +620,11 @@ const Race = {
     this.krugerReady = ready;
     btn.disabled = !ready;
     btn.classList.toggle('ready', ready);
-    btn.textContent = ready ? '💥 Удар Крюгера (ГОТОВ)' : 'Удар Крюгера (сблизься)';
+    if (this.krugerCooldown > 0) {
+      btn.textContent = `Удар Крюгера (КД ${(this.krugerCooldown / 60).toFixed(1)}s)`;
+    } else {
+      btn.textContent = ready ? '💥 Удар Крюгера (ГОТОВ)' : 'Удар Крюгера (сблизься)';
+    }
   },
 
   updateBoostHUD() {
@@ -721,6 +729,7 @@ const Race = {
     // Сброс буста и ИИ соперника
     this.boostActive = false; this.boostTimer = 0; this.boostCooldown = 0;
     this.rivalLane = 1; this.rivalTargetX = 0; this.rivalSlowTimer = 0;
+    this.rivalBoostTimer = 0; this.rivalBoostCooldown = 0; this.krugerCooldown = 0;
     this.krugerAnimTimer = 0; this.krugerReady = false;
     this.speed = type === 'chase' ? 0.96 : 0.9;
 
@@ -954,6 +963,7 @@ const Race = {
     this.boostActive = true;
     this.boostTimer = Math.max(this.boostTimer, 75);
 
+    this.krugerCooldown = 240;
     this.showRadio('Щёлк… [помеха]: «Красиво! Вперёд, до финиша!»', true);
   },
 
@@ -1058,15 +1068,46 @@ const Race = {
 
     // Физика соперника: можно реально обогнать с буста или после удара Крюгера!
     if (this.type === 'chase' && this.rival) {
+      if (this.krugerCooldown > 0) this.krugerCooldown--;
+
+      // Со временем соперник начинает догонять и периодически врубает свой нитро-рывок
+      const elapsedRatio = Math.min(1, this.distance / this.totalDistance);
+      if (this.rivalBoostTimer > 0) {
+        this.rivalBoostTimer--;
+      } else if (this.rivalBoostCooldown > 0) {
+        this.rivalBoostCooldown--;
+      } else if (this.rival.position.z > -16 && Math.random() < (0.008 + elapsedRatio * 0.015)) {
+        this.rivalBoostTimer = 95;
+        this.rivalBoostCooldown = 260;
+        this.showRadio('В зеркалах огонь! Он включил нитро!', false);
+      }
+
       if (this.spawnTimer % 12 === 0) this.pickSafeRivalLane();
       const rdx = this.rivalTargetX - this.rival.position.x;
-      this.rival.position.x += rdx * 0.075;
+      this.rival.position.x += rdx * 0.085;
 
-      // Относительная скорость: на бусте или после Крюгера соперник реально уходит назад (+Z)
-      const rivalPace = this.rivalSlowTimer > 0 ? 0.62 : (this.boostActive ? 0.92 : 1.05);
-      const relZ = (this.speed - rivalPace) * 0.65;
+      // Базовый темп соперника растёт к финишу + есть свой буст
+      const rubberBand = elapsedRatio * 0.16;
+      const rivalPace = this.rivalSlowTimer > 0
+        ? 0.64
+        : (this.rivalBoostTimer > 0 ? 1.56 : (1.04 + rubberBand));
+      const relZ = (this.speed - rivalPace) * 0.62;
       this.rival.position.z += relZ;
-      this.rival.position.z = Math.max(-24, Math.min(16, this.rival.position.z));
+      this.rival.position.z = Math.max(-24, Math.min(15, this.rival.position.z));
+
+      // Анти-сквозняк: не даём сопернику проехать сквозь корпус игрока
+      const minGapZ = 6.2;
+      const minGapX = 3.1;
+      const dz = this.rival.position.z - this.player.position.z;
+      const dxR = this.rival.position.x - this.player.position.x;
+      if (Math.abs(dz) < minGapZ && Math.abs(dxR) < minGapX) {
+        const pushSide = dxR >= 0 ? 1 : -1;
+        this.rival.position.x += pushSide * 0.55;
+        this.player.position.x -= pushSide * 0.25;
+        if (dz >= 0) this.rival.position.z = this.player.position.z + minGapZ;
+        else this.rival.position.z = this.player.position.z - minGapZ;
+        ThreeEngine.shake = Math.max(ThreeEngine.shake, 0.35);
+      }
 
       if (this.rivalSlowTimer > 0) {
         this.rivalSlowTimer--;
