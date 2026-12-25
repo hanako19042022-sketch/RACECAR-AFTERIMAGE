@@ -7,6 +7,37 @@
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <style>
+    /* Увеличенные спрайты и быстрое появление, чтобы не обгоняли текст */
+    .vn-sprites .sprite,
+    .vn-sprite {
+      max-height: 92vh;
+      width: auto;
+      object-fit: contain;
+      opacity: 0;
+      transform: translateY(8px) scale(1.06);
+      transition: opacity 0.12s ease-out, transform 0.14s ease-out;
+      will-change: opacity, transform;
+    }
+    .vn-sprites .sprite.visible,
+    .vn-sprite.visible {
+      opacity: 1;
+      transform: translateY(0) scale(1.06);
+    }
+    #vn-bg {
+      position: absolute;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+      z-index: 0;
+    }
+    .vn-sprites,
+    .vn-top-bar,
+    .vn-dialog-box {
+      position: relative;
+      z-index: 2;
+    }
+  </style>
 </head>
 <body>
 
@@ -87,9 +118,9 @@
       <button class="btn-mini" onclick="App.goTo('menu')">Меню</button>
     </div>
     <div class="vn-sprites">
-      <img id="sprite-left" class="sprite" alt="" />
-      <img id="sprite-center" class="sprite" alt="" />
-      <img id="sprite-right" class="sprite" alt="" />
+      <img id="sprite-left" class="sprite vn-sprite" alt="" />
+      <img id="sprite-center" class="sprite vn-sprite" alt="" />
+      <img id="sprite-right" class="sprite vn-sprite" alt="" />
     </div>
     <div class="vn-dialog-box" id="vn-dialog-click">
       <div class="vn-speaker" id="vn-speaker"></div>
@@ -109,12 +140,13 @@
         <span class="emerald">HP</span> <b id="race-hp">3</b>/3
         <span style="margin:0 8px;">|</span>
         <b id="race-time">40</b>с
+        <span id="boost-status" style="display:none;margin-left:8px;color:#7dd3fc;"></span>
       </div>
     </div>
     <div id="chase-bar-wrap" class="chase-wrap" style="display:none;">
       <span>Дистанция до соперника</span>
       <div class="progress-bg"><div id="chase-progress" class="progress-fill"></div></div>
-      <button id="btn-kruger" class="btn btn-danger btn-sm">Удар «Крюгера» (ПРОБЕЛ)</button>
+      <button id="btn-kruger-strike" class="btn btn-danger btn-sm" onclick="Race.krugerStrike()">Удар «Крюгера» (ПРОБЕЛ)</button>
     </div>
     <div id="radio-box" class="radio-box" style="display:none;">
       <div class="radio-head"><span class="radio-dot"></span><b id="radio-sender">РАЦИЯ · ЛИАН</b></div>
@@ -175,6 +207,5 @@
   </section>
 
   <script src="race3d.js"></script>
-  <script src="game.js"></script>
 </body>
 </html>
