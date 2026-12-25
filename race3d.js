@@ -610,6 +610,8 @@ const ThreeEngine = {
   },
 
   clearScene() {
+    if (!this.scene || !this.renderer) this.init();
+    if (!this.scene) return;
     while (this.scene.children.length > 0) this.scene.remove(this.scene.children[0]);
     this.scene.background = null;
     SceneEditor.clear();
