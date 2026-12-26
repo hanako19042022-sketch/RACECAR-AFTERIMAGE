@@ -7,42 +7,6 @@
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-  <style>
-    /* Скрываем 3D-холсты на 2D-экранах, чтобы не перекрывали новеллу и меню */
-    body:not(.mode-3d) #three-canvas,
-    body:not(.mode-3d) #fx-canvas {
-      display: none;
-    }
-    /* Увеличенные спрайты и быстрое появление, чтобы не обгоняли текст */
-    .vn-sprites .sprite,
-    .vn-sprite {
-      max-height: 92vh;
-      width: auto;
-      object-fit: contain;
-      opacity: 0;
-      transform: translateY(8px) scale(1.06);
-      transition: opacity 0.12s ease-out, transform 0.14s ease-out;
-      will-change: opacity, transform;
-    }
-    .vn-sprites .sprite.visible,
-    .vn-sprite.visible {
-      opacity: 1;
-      transform: translateY(0) scale(1.06);
-    }
-    #vn-bg {
-      position: absolute;
-      inset: 0;
-      background-size: cover;
-      background-position: center;
-      z-index: 0;
-    }
-    .vn-sprites,
-    .vn-top-bar,
-    .vn-dialog-box {
-      position: relative;
-      z-index: 2;
-    }
-  </style>
 </head>
 <body>
 
@@ -69,7 +33,7 @@
     </button>
   </div>
 
-  <!-- ПАНЕЛЬ КОНСТРУКТОРА (БЕЗ ЛИМИТОВ + РУЧНОЙ ВВОД + НАСТРОЙКА ЭЛЕМЕНТОВ) -->
+  <!-- ПАНЕЛЬ КОНСТРУКТОРА -->
   <div id="scene-editor-panel" style="display:none;position:fixed;top:92px;right:14px;z-index:45;width:min(94vw,346px);max-height:78vh;overflow:auto;background:rgba(8,12,22,0.96);border:1px solid rgba(52,211,153,0.6);border-radius:14px;padding:12px;color:#f1f5f9;font-size:12px;box-shadow:0 16px 40px rgba(0,0,0,0.8);">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
       <b style="color:#34d399;">Конструктор сцен</b>
@@ -157,7 +121,7 @@
       <div class="radio-head"><span class="radio-dot"></span><b id="radio-sender">РАЦИЯ · ЛИАН</b></div>
       <div id="radio-text" class="radio-text"></div>
     </div>
-    <div class="race-hint">← / → или A / D (на телефоне — тап слева / справа)</div>
+    <div class="race-hint">← / → или A / D (на телефоне — тап слева / справа) · SHIFT — буст · SPACE — удар</div>
   </section>
 
   <!-- 4. HUD ДЛЯ 3D-ГАРАЖА -->
