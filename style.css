@@ -28,6 +28,11 @@ body {
 #three-canvas { z-index: 1; }
 #fx-canvas { z-index: 2; pointer-events: none; }
 
+body:not(.mode-3d) #three-canvas,
+body:not(.mode-3d) #fx-canvas {
+  display: none;
+}
+
 .screen {
   position: fixed;
   inset: 0;
@@ -99,7 +104,8 @@ body {
 }
 
 /* Новелла */
-#vn-bg { position: absolute; inset: 0; background-size: cover; background-position: center; filter: brightness(0.6); z-index: 1; }
+#screen-vn.active { display: block; overflow: hidden; }
+#vn-bg { position: absolute; inset: 0; background-size: cover; background-position: center; filter: brightness(0.66); z-index: 1; }
 .vn-top-bar {
   position: absolute; top: 12px; left: 12px; right: 12px;
   display: flex; gap: 8px; flex-wrap: wrap; align-items: center; z-index: 5;
@@ -113,12 +119,16 @@ body {
   backdrop-filter: blur(8px);
 }
 .vn-sprites {
-  position: absolute; inset: 0; bottom: 180px;
+  position: absolute; inset: 0; bottom: 170px;
   display: flex; justify-content: space-around; align-items: flex-end;
   pointer-events: none; z-index: 2; padding: 0 20px;
 }
-.sprite { max-height: 78%; max-width: 40vw; object-fit: contain; transition: opacity 0.25s, transform 0.25s; opacity: 0; }
-.sprite.visible { opacity: 1; }
+.sprite, .vn-sprite {
+  max-height: 90vh; max-width: 42vw; width: auto; object-fit: contain;
+  transition: opacity 0.12s ease-out, transform 0.14s ease-out;
+  opacity: 0; transform: translateY(8px) scale(1.04); will-change: opacity, transform;
+}
+.sprite.visible, .vn-sprite.visible { opacity: 1; transform: translateY(0) scale(1.04); }
 
 .vn-dialog-box {
   position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 5;
