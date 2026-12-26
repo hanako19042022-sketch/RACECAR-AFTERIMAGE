@@ -1,5 +1,5 @@
 const STORAGE_KEY = 'racecar_afterimage_save_v1';
-const FEEDBACK_URL = ''; // Сюда вставишь ссылку на Web App из Google Apps Script
+const FEEDBACK_URL = '';
 
 function assetCandidates(name) {
   const list = Array.isArray(name) ? name : [name];
@@ -136,15 +136,19 @@ const App = {
     }
 
     window.addEventListener('keydown', (e) => {
-      if (!window.Race?.playing || Race.paused) return;
-      if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') {
+      if (!window.Race?.playing || Race.paused || window.SceneEditor?.open) return;
+      const key = (e.key || '').toLowerCase();
+      if (e.code === 'ArrowLeft' || key === 'a' || key === 'ф') {
+        e.preventDefault();
         Race.lane = Math.max(0, Race.lane - 1);
-      } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') {
+      } else if (e.code === 'ArrowRight' || key === 'd' || key === 'в') {
+        e.preventDefault();
         Race.lane = Math.min(2, Race.lane + 1);
       } else if (e.code === 'Space' && Race.type === 'chase') {
+        e.preventDefault();
         Race.krugerStrike();
       }
-    });
+    }, { passive: false });
 
     const krugerBtn = byId('btn-kruger') || byId('btn-kruger-strike');
     if (krugerBtn) krugerBtn.onclick = () => Race.krugerStrike();
